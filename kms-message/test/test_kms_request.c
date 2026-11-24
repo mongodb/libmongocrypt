@@ -788,6 +788,25 @@ kms_response_parser_test (void)
       parser, (uint8_t *) "HTTP/1.1 CREATED\r\n", 18));
    kms_response_parser_destroy (parser);
 
+   /* A hex chunk length with many leading zeros must not overflow the
+    * position multiplier in unhexlify (signed integer overflow).
+    * Regression test for OSS-Fuzz issue 577245777. */
+   ASSERT (unhexlify ("0000000000920eee", 16) == 0x920eee);
+   ASSERT (unhexlify ("00000000000003e7", 16) == 0x3e7);
+   ASSERT (unhexlify ("1000000000000000", 16) == -1); /* exceeds INT_MAX */
+   ASSERT (unhexlify ("0000000100000000", 16) == -1);
+
+   parser = kms_response_parser_new ();
+   ASSERT (kms_response_parser_feed (
+      parser, (uint8_t *) "HTTP/1.1 200 OK\r\n", 17));
+   ASSERT (kms_response_parser_feed (
+      parser, (uint8_t *) "Transfer-Encoding: chunked\r\n", 28));
+   ASSERT (kms_response_parser_feed (parser, (uint8_t *) "\r\n", 2));
+   /* 0x10000001 exceeds KMS_PARSER_MAX_RESPONSE_LEN (16 MiB). */
+   ASSERT (!kms_response_parser_feed (
+      parser, (uint8_t *) "0000000010000001\r\n", 18));
+   kms_response_parser_destroy (parser);
+
    /* We do not fail when parsing a non-200 status code,
     * as the content may provide a useful error message. */
    parser = kms_response_parser_new ();

@@ -67,6 +67,17 @@ unhexlify (const char *in, size_t len)
          return -1;
       }
 
+      if (multiplier > (int64_t) INT_MAX) {
+         /* The position value exceeds INT_MAX. A non-zero digit here
+          * overflows the result; a zero digit contributes nothing. Avoid
+          * multiplying to prevent an int64_t overflow (OSS-Fuzz issue
+          * 577245777). */
+         if (byte != 0) {
+            return -1;
+         }
+         continue;
+      }
+
       total += (int64_t) byte * multiplier;
       if (total > INT_MAX) {
          return -1;
