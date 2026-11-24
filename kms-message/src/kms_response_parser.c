@@ -295,7 +295,8 @@ kms_response_parser_feed (kms_response_parser_t *parser,
       case PARSING_HEADER:
       case PARSING_CHUNK_LENGTH:
          /* find the next \r\n. */
-         if (curr && strncmp (raw->str + (curr - 1), "\r\n", 2) == 0) {
+         if (curr - 1 >= parser->start &&
+             strncmp (raw->str + (curr - 1), "\r\n", 2) == 0) {
             parser->state = _parse_line (parser, curr - 1);
             if (parser->failed) {
                return false;
@@ -332,6 +333,11 @@ kms_response_parser_feed (kms_response_parser_t *parser,
          chunk_read = (int) raw->len - parser->start;
          /* check if we've read the full chunk and the trailing \r\n */
          if (chunk_read >= parser->chunk_size + 2) {
+            if (raw->str[parser->start + parser->chunk_size] != '\r' ||
+                raw->str[parser->start + parser->chunk_size + 1] != '\n') {
+               KMS_ERROR (parser, "Invalid chunk terminator");
+               return false;
+            }
             if (!parser->response->body) {
                parser->response->body = kms_request_str_new ();
             }

@@ -788,6 +788,20 @@ kms_response_parser_test (void)
       parser, (uint8_t *) "HTTP/1.1 CREATED\r\n", 18));
    kms_response_parser_destroy (parser);
 
+   /* We fail if a chunk's data does not match the declared chunk size,
+    * e.g. "2\r\n   \r\n" declares 2 bytes but 3 follow before CRLF. Do not
+    * abort (regression test for OSS-Fuzz issue 5573382410928128). */
+   parser = kms_response_parser_new ();
+   ASSERT (kms_response_parser_feed (
+      parser, (uint8_t *) "HTTP/1.1 200 OK\r\n", 17));
+   ASSERT (kms_response_parser_feed (
+      parser, (uint8_t *) "Transfer-Encoding: chunked\r\n", 28));
+   ASSERT (kms_response_parser_feed (parser, (uint8_t *) "\r\n", 2));
+   ASSERT (!kms_response_parser_feed (parser, (uint8_t *) "2\r\n   \r\n", 8));
+   ASSERT_CMPSTR (kms_response_parser_error (parser),
+                  "Invalid chunk terminator");
+   kms_response_parser_destroy (parser);
+
    /* We do not fail when parsing a non-200 status code,
     * as the content may provide a useful error message. */
    parser = kms_response_parser_new ();
