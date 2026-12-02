@@ -5,6 +5,11 @@
 ### Removed
 - Discontinue builds for Amazon Linux 1 and remove corresponding CI tasks.
 
+## 1.21.3
+
+### Fixed
+- Fix incorrect source license. libmongocrypt source files are Apache licensed.
+
 ## 1.21.2
 
 ### Fixed
