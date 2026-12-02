@@ -790,7 +790,7 @@ kms_response_parser_test (void)
 
    /* A hex chunk length with many leading zeros must not overflow the
     * position multiplier in unhexlify (signed integer overflow).
-    * Regression test for OSS-Fuzz issue 577245777. */
+    * Regression test for MONGOCRYPT-1013. */
    ASSERT (unhexlify ("0000000000920eee", 16) == 0x920eee);
    ASSERT (unhexlify ("00000000000003e7", 16) == 0x3e7);
    ASSERT (unhexlify ("1000000000000000", 16) == -1); /* exceeds INT_MAX */
