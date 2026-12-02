@@ -1,5 +1,10 @@
 # ChangeLog
 
+## 1.21.3
+
+### Fixed
+- Fix incorrect source license. libmongocrypt source files are Apache licensed.
+
 ## 1.21.2
 
 ### Fixed
