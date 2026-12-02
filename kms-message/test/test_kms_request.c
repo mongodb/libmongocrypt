@@ -790,7 +790,7 @@ kms_response_parser_test (void)
 
    /* We fail if a chunk's data does not match the declared chunk size,
     * e.g. "2\r\n   \r\n" declares 2 bytes but 3 follow before CRLF. Do not
-    * abort (regression test for OSS-Fuzz issue 5573382410928128). */
+    * abort (regression test for MONGOCRYPT-1011). */
    parser = kms_response_parser_new ();
    ASSERT (kms_response_parser_feed (
       parser, (uint8_t *) "HTTP/1.1 200 OK\r\n", 17));
