@@ -718,7 +718,7 @@ b64_test (void)
    /* Invalid base64 with non-ASCII (high-bit) bytes must be rejected, not
     * read out of bounds. On platforms where char is signed, 0xD0 becomes
     * -48, which previously indexed b64rmap out of bounds.
-    * Regression test for OSS-Fuzz issue 579163788. */
+    * Regression test for MONGOCRYPT-1012. */
    r = kms_message_b64_pton ("\xD0\xA1", data, sizeof (data));
    KMS_ASSERT (r == -1);
 }
