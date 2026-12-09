@@ -1,5 +1,15 @@
 # ChangeLog
 
+## 1.21.3
+
+### Fixed
+- Fix incorrect source license. libmongocrypt source files are Apache licensed.
+
+## 1.21.2
+
+### Fixed
+- Reject duplicate fields when parsing key vault documents and FLE1 placeholders.
+
 ## 1.21.1
 
 ### Fixed
