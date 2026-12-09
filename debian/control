@@ -1,6 +1,7 @@
 Source: libmongocrypt
 Maintainer: Mongo C Driver Team <mongo-c-driver-debian@googlegroups.com>
 Uploaders: Kevin Albertson <kevin.albertson@mongodb.com>,
+           Ondřej Surý <ondrej@debian.org>,
            Roberto C. Sanchez <roberto@connexer.com>
 Build-Depends: debhelper-compat (= 13),
                cmake,
