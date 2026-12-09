@@ -1,9 +1,9 @@
-libmongocrypt (1.21.3-1) UNRELEASED; urgency=medium
+libmongocrypt (1.21.3-1) unstable; urgency=medium
 
   * New upstream release (Closes: #1155539, #1155530)
   * Add new co-maintainer Ondřej Surý to Uploaders
 
- -- Roberto C. Sanchez <roberto@connexer.com>  Wed, 09 Dec 2026 14:03:27 -0500
+ -- Roberto C. Sanchez <roberto@connexer.com>  Wed, 09 Dec 2026 14:40:36 -0500
 
 libmongocrypt (1.21.1-1) unstable; urgency=medium
 
