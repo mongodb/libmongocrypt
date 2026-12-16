@@ -254,6 +254,9 @@ add_subdirectory (kms-message)
 
 # Define mongocrypt library
 add_library (mongocrypt SHARED ${MONGOCRYPT_SOURCES})
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+   target_link_options (mongocrypt PRIVATE "LINKER:-z,relro,-z,now")
+endif ()
 target_include_directories (
    mongocrypt
    PRIVATE
