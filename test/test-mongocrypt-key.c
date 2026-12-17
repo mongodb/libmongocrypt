@@ -170,6 +170,20 @@ static void test_mongocrypt_key_parsing(_mongocrypt_tester_t *tester) {
                          "'abc.example.com', 'keyName': 'test', 'keyVersion': 'abc' }}"));
     _parse_ok(&key_bson, status);
 
+    /* masterKey: azure with keyWrapAlgorithm */
+    _recreate_and_reset(tester, &key_bson, status, "masterKey", NULL);
+    bson_concat(&key_bson,
+                TMP_BSON("{'masterKey': { 'provider': 'azure', 'keyVaultEndpoint': "
+                         "'abc.example.com', 'keyName': 'test', 'keyWrapAlgorithm': 'A256KW' }}"));
+    _parse_ok(&key_bson, status);
+
+    /* masterKey: azure with wrong type keyWrapAlgorithm */
+    _recreate_and_reset(tester, &key_bson, status, "masterKey", NULL);
+    bson_concat(&key_bson,
+                TMP_BSON("{'masterKey': { 'provider': 'azure', 'keyVaultEndpoint': "
+                         "'abc.example.com', 'keyName': 'test', 'keyWrapAlgorithm': 1 }}"));
+    _parse_fails(&key_bson, status, "keyWrapAlgorithm");
+
     /* masterKey: gcp */
     _recreate_and_reset(tester, &key_bson, status, "masterKey", NULL);
     bson_concat(&key_bson,

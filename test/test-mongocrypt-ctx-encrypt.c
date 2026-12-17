@@ -4996,6 +4996,58 @@ static void _test_encrypt_retry_provider(_responses r, _mongocrypt_tester_t *tes
     mongocrypt_destroy(crypt);
 }
 
+// Test the Azure unwrapkey request uses the wrapping algorithm stored in the key document's masterKey.
+static void _test_encrypt_azure_wrap_algorithm(_mongocrypt_tester_t *tester) {
+    const struct {
+        const char *key_document;
+        const char *expect_alg;
+    } tests[] = {
+        {"./test/data/key-document-azure.json", "RSA-OAEP-256"},
+        {"./test/data/key-document-azure-a256kw.json", "A256KW"},
+    };
+
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        mongocrypt_t *crypt = _mongocrypt_tester_mongocrypt(TESTER_MONGOCRYPT_DEFAULT);
+        mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+        ASSERT_OK(mongocrypt_ctx_setopt_key_alt_name(ctx, TEST_BSON(BSON_STR({"keyAltName" : "keyDocumentName"}))),
+                  ctx);
+        ASSERT_OK(mongocrypt_ctx_setopt_algorithm(ctx, MONGOCRYPT_ALGORITHM_DETERMINISTIC_STR, -1), ctx);
+        ASSERT_OK(mongocrypt_ctx_explicit_encrypt_init(ctx, TEST_BSON(BSON_STR({"v" : "foo"}))), ctx);
+
+        ASSERT_STATE_EQUAL(mongocrypt_ctx_state(ctx), MONGOCRYPT_CTX_NEED_MONGO_KEYS);
+        ASSERT_OK(mongocrypt_ctx_mongo_feed(ctx, TEST_FILE(tests[i].key_document)), ctx);
+        ASSERT_OK(mongocrypt_ctx_mongo_done(ctx), ctx);
+
+        // OAuth.
+        ASSERT_STATE_EQUAL(mongocrypt_ctx_state(ctx), MONGOCRYPT_CTX_NEED_KMS);
+        mongocrypt_kms_ctx_t *kctx = mongocrypt_ctx_next_kms_ctx(ctx);
+        ASSERT(kctx);
+        ASSERT_OK(mongocrypt_kms_ctx_feed(kctx, TEST_FILE("./test/data/kms-azure/oauth-response.txt")), kctx);
+        ASSERT_OK(mongocrypt_ctx_kms_done(ctx), ctx);
+
+        // Unwrapkey.
+        ASSERT_STATE_EQUAL(mongocrypt_ctx_state(ctx), MONGOCRYPT_CTX_NEED_KMS);
+        kctx = mongocrypt_ctx_next_kms_ctx(ctx);
+        ASSERT(kctx);
+        {
+            mongocrypt_binary_t *bin = mongocrypt_binary_new();
+            ASSERT_OK(mongocrypt_kms_ctx_message(kctx, bin), kctx);
+            const char *str = (const char *)mongocrypt_binary_data(bin);
+            ASSERT_STRCONTAINS(str, "/unwrapkey?");
+            char *expect = bson_strdup_printf("\"alg\": \"%s\"", tests[i].expect_alg);
+            ASSERT_STRCONTAINS(str, expect);
+            bson_free(expect);
+            mongocrypt_binary_destroy(bin);
+        }
+        ASSERT_OK(mongocrypt_kms_ctx_feed(kctx, TEST_FILE("./test/data/kms-azure/decrypt-response.txt")), kctx);
+        ASSERT_OK(mongocrypt_ctx_kms_done(ctx), ctx);
+
+        ASSERT_STATE_EQUAL(mongocrypt_ctx_state(ctx), MONGOCRYPT_CTX_READY);
+        mongocrypt_ctx_destroy(ctx);
+        mongocrypt_destroy(crypt);
+    }
+}
+
 static void _test_encrypt_retry(_mongocrypt_tester_t *tester) {
     // Test that an HTTP error is retried with AWS
     {
@@ -7003,6 +7055,7 @@ void _mongocrypt_tester_install_ctx_encrypt(_mongocrypt_tester_t *tester) {
     INSTALL_TEST(_test_no_trimFactor);
     INSTALL_TEST(_test_range_sends_cryptoParams);
     INSTALL_TEST(_test_encrypt_retry);
+    INSTALL_TEST(_test_encrypt_azure_wrap_algorithm);
     INSTALL_TEST(_test_does_not_warn_for_empty_local_schema);
     INSTALL_TEST(_test_fle2_encrypted_field_config_with_bad_str_encode_version);
     INSTALL_TEST(_test_fle2_encrypted_field_config_with_duplicate_keyaltname);
