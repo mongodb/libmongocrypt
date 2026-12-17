@@ -748,6 +748,104 @@ static void _test_quote_in_aws_masterkey(_mongocrypt_tester_t *tester) {
     mongocrypt_destroy(crypt);
 }
 
+// Test the Azure wrapping algorithm: passed to the wrapkey request, and stored in the key document.
+static void _test_create_datakey_azure_wrap_algorithm(_mongocrypt_tester_t *tester) {
+    struct {
+        const char *master_key;
+        const char *expect_alg;    // Expected "alg" in the wrapkey request.
+        const char *expect_stored; // Expected masterKey.keyWrapAlgorithm. NULL if absent.
+    } tests[] = {
+        // Default is RSA-OAEP-256. Nothing is stored.
+        {"{'provider': 'azure', 'keyVaultEndpoint': 'example.com', 'keyName': 'foo'}", "RSA-OAEP-256", NULL},
+        {"{'provider': 'azure', 'keyVaultEndpoint': 'example.com', 'keyName': 'foo', 'keyWrapAlgorithm': "
+         "'RSA-OAEP-256'}",
+         "RSA-OAEP-256",
+         "RSA-OAEP-256"},
+        {"{'provider': 'azure', 'keyVaultEndpoint': 'example.com', 'keyName': 'foo', 'keyWrapAlgorithm': 'A256KW'}",
+         "A256KW",
+         "A256KW"},
+    };
+
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        mongocrypt_t *crypt = _mongocrypt_tester_mongocrypt(TESTER_MONGOCRYPT_DEFAULT);
+        mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+        ASSERT_OK(mongocrypt_ctx_setopt_key_encryption_key(ctx, TEST_BSON("%s", tests[i].master_key)), ctx);
+        ASSERT_OK(mongocrypt_ctx_datakey_init(ctx), ctx);
+
+        // OAuth request.
+        ASSERT_STATE_EQUAL(mongocrypt_ctx_state(ctx), MONGOCRYPT_CTX_NEED_KMS);
+        mongocrypt_kms_ctx_t *kms_ctx = mongocrypt_ctx_next_kms_ctx(ctx);
+        ASSERT_OK(kms_ctx, ctx);
+        ASSERT_OK(mongocrypt_kms_ctx_feed(kms_ctx, TEST_FILE("./test/data/kms-azure/oauth-response.txt")), kms_ctx);
+        ASSERT_OK(mongocrypt_ctx_kms_done(ctx), ctx);
+
+        // Wrapkey request.
+        ASSERT_STATE_EQUAL(mongocrypt_ctx_state(ctx), MONGOCRYPT_CTX_NEED_KMS);
+        kms_ctx = mongocrypt_ctx_next_kms_ctx(ctx);
+        ASSERT_OK(kms_ctx, ctx);
+        {
+            mongocrypt_binary_t *bin = mongocrypt_binary_new();
+            ASSERT_OK(mongocrypt_kms_ctx_message(kms_ctx, bin), kms_ctx);
+            const char *str = (const char *)mongocrypt_binary_data(bin);
+            ASSERT_STRCONTAINS(str, "/wrapkey?");
+            char *expect = bson_strdup_printf("\"alg\": \"%s\"", tests[i].expect_alg);
+            ASSERT_STRCONTAINS(str, expect);
+            bson_free(expect);
+            mongocrypt_binary_destroy(bin);
+        }
+        ASSERT_OK(mongocrypt_kms_ctx_feed(kms_ctx, TEST_FILE("./test/data/kms-azure/encrypt-response.txt")), kms_ctx);
+        ASSERT_OK(mongocrypt_ctx_kms_done(ctx), ctx);
+
+        // The key document stores the algorithm only if it was specified.
+        mongocrypt_binary_t *out = mongocrypt_binary_new();
+        ASSERT_OK(mongocrypt_ctx_finalize(ctx, out), ctx);
+        bson_t as_bson;
+        bson_iter_t iter;
+        BSON_ASSERT(_mongocrypt_binary_to_bson(out, &as_bson));
+        const bool found =
+            bson_iter_init(&iter, &as_bson) && bson_iter_find_descendant(&iter, "masterKey.keyWrapAlgorithm", &iter);
+        if (tests[i].expect_stored) {
+            ASSERT(found);
+            ASSERT_STREQUAL(bson_iter_utf8(&iter, NULL), tests[i].expect_stored);
+        } else {
+            ASSERT(!found);
+        }
+        mongocrypt_binary_destroy(out);
+        mongocrypt_ctx_destroy(ctx);
+        mongocrypt_destroy(crypt);
+    }
+}
+
+// Test an invalid Azure wrapping algorithm is rejected. The value is interpolated into the JSON body of the wrapkey
+// request.
+static void _test_create_datakey_azure_wrap_algorithm_invalid(_mongocrypt_tester_t *tester) {
+    const char *bad[] = {"A256KW\", \"value\": \"x", "a/b", "A256 KW"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        mongocrypt_t *crypt = _mongocrypt_tester_mongocrypt(TESTER_MONGOCRYPT_DEFAULT);
+        mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+        bson_t *mk = BCON_NEW("provider",
+                              BCON_UTF8("azure"),
+                              "keyVaultEndpoint",
+                              BCON_UTF8("example.com"),
+                              "keyName",
+                              BCON_UTF8("foo"),
+                              "keyWrapAlgorithm",
+                              BCON_UTF8(bad[i]));
+        mongocrypt_binary_t *mkbin = mongocrypt_binary_new_from_data((uint8_t *)bson_get_data(mk), mk->len);
+        ASSERT_OK(mongocrypt_ctx_setopt_key_encryption_key(ctx, mkbin), ctx);
+        ASSERT_OK(mongocrypt_ctx_datakey_init(ctx), ctx);
+        mongocrypt_kms_ctx_t *kms_ctx = mongocrypt_ctx_next_kms_ctx(ctx);
+        ASSERT_OK(kms_ctx, ctx);
+        ASSERT_OK(mongocrypt_kms_ctx_feed(kms_ctx, TEST_FILE("./test/data/kms-azure/oauth-response.txt")), kms_ctx);
+        // The wrapkey request fails to construct.
+        ASSERT_FAILS(mongocrypt_ctx_kms_done(ctx), ctx, "Invalid character in Azure KMS identifier: algorithm");
+        mongocrypt_binary_destroy(mkbin);
+        bson_destroy(mk);
+        mongocrypt_ctx_destroy(ctx);
+        mongocrypt_destroy(crypt);
+    }
+}
+
 void _mongocrypt_tester_install_data_key(_mongocrypt_tester_t *tester) {
     INSTALL_TEST(_test_random_generator);
     INSTALL_TEST(_test_create_data_key);
@@ -758,4 +856,6 @@ void _mongocrypt_tester_install_data_key(_mongocrypt_tester_t *tester) {
     INSTALL_TEST(_test_datakey_kms_per_ctx_credentials_local);
     INSTALL_TEST(_test_create_datakey_with_retry);
     INSTALL_TEST(_test_quote_in_aws_masterkey);
+    INSTALL_TEST(_test_create_datakey_azure_wrap_algorithm);
+    INSTALL_TEST(_test_create_datakey_azure_wrap_algorithm_invalid);
 }
