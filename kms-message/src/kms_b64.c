@@ -298,7 +298,7 @@ b64_pton_do (char const *src, uint8_t *target, size_t targsize)
    tarindex = 0;
 
    while (1) {
-      ch = *src++;
+      ch = (unsigned char) *src++;
       ofs = b64rmap[ch];
 
       if (ofs >= b64rmap_special) {
@@ -353,7 +353,7 @@ b64_pton_do (char const *src, uint8_t *target, size_t targsize)
     */
 
    if (ch == Pad64) { /* We got a pad char. */
-      ch = *src++;    /* Skip it, get next. */
+      ch = (unsigned char) *src++;    /* Skip it, get next. */
       switch (state) {
       case 0: /* Invalid = in first position */
       case 1: /* Invalid = in second position */
@@ -361,13 +361,13 @@ b64_pton_do (char const *src, uint8_t *target, size_t targsize)
 
       case 2: /* Valid, means one byte of info */
          /* Skip any number of spaces. */
-         for ((void) NULL; ch != '\0'; ch = *src++)
+         for ((void) NULL; ch != '\0'; ch = (unsigned char) *src++)
             if (b64rmap[ch] != b64rmap_space)
                break;
          /* Make sure there is another trailing = sign. */
          if (ch != Pad64)
             return (-1);
-         ch = *src++; /* Skip the = */
+         ch = (unsigned char) *src++; /* Skip the = */
       /* Fall through to "single trailing =" case. */
       /* FALLTHROUGH */
 
@@ -376,7 +376,7 @@ b64_pton_do (char const *src, uint8_t *target, size_t targsize)
           * We know this char is an =.  Is there anything but
           * whitespace after it?
           */
-         for ((void) NULL; ch != '\0'; ch = *src++)
+         for ((void) NULL; ch != '\0'; ch = (unsigned char) *src++)
             if (b64rmap[ch] != b64rmap_space)
                return (-1);
 
@@ -414,7 +414,7 @@ b64_pton_len (char const *src)
    tarindex = 0;
 
    while (1) {
-      ch = *src++;
+      ch = (unsigned char) *src++;
       ofs = b64rmap[ch];
 
       if (ofs >= b64rmap_special) {
@@ -455,7 +455,7 @@ b64_pton_len (char const *src)
     */
 
    if (ch == Pad64) { /* We got a pad char. */
-      ch = *src++;    /* Skip it, get next. */
+      ch = (unsigned char) *src++;    /* Skip it, get next. */
       switch (state) {
       case 0: /* Invalid = in first position */
       case 1: /* Invalid = in second position */
@@ -463,13 +463,13 @@ b64_pton_len (char const *src)
 
       case 2: /* Valid, means one byte of info */
          /* Skip any number of spaces. */
-         for ((void) NULL; ch != '\0'; ch = *src++)
+         for ((void) NULL; ch != '\0'; ch = (unsigned char) *src++)
             if (b64rmap[ch] != b64rmap_space)
                break;
          /* Make sure there is another trailing = sign. */
          if (ch != Pad64)
             return (-1);
-         ch = *src++; /* Skip the = */
+         ch = (unsigned char) *src++; /* Skip the = */
       /* Fall through to "single trailing =" case. */
       /* FALLTHROUGH */
 
@@ -478,7 +478,7 @@ b64_pton_len (char const *src)
           * We know this char is an =.  Is there anything but
           * whitespace after it?
           */
-         for ((void) NULL; ch != '\0'; ch = *src++)
+         for ((void) NULL; ch != '\0'; ch = (unsigned char) *src++)
             if (b64rmap[ch] != b64rmap_space)
                return (-1);
 
