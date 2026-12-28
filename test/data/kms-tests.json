@@ -337,5 +337,17 @@
       "{}"
     ],
     "expect": "Could not parse Content-Length"
+  },
+  {
+    "description": "GCP encryption/decryption response with invalid base64",
+    "ctx": ["gcp_datakey", "gcp_decrypt"],
+    "http_reply": [
+      "HTTP/1.1 200 OK\r\n",
+      "Content-Type: application/json; charset=UTF-8\r\n",
+      "Content-Length: 40\r\n",
+      "\r\n",
+      "{\"ciphertext\":\"!!!!\",\"plaintext\":\"!!!!\"}"
+    ],
+    "expect": "Failed to base64 decode"
   }
 ]
