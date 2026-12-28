@@ -5,6 +5,9 @@
 ### Added
 - Support an optional `keyWrapAlgorithm` field in the Azure `masterKey` to select the Azure Key Vault wrapping algorithm (e.g. `A256KW` for AES keys in Azure Key Vault Premium). The default remains `RSA-OAEP-256`. The value is stored in the data key document's `masterKey`. Key documents containing `keyWrapAlgorithm` cannot be read by earlier libmongocrypt versions.
 
+### Fixed
+- Reject GCP KMS responses whose `ciphertext` or `plaintext` field is not valid base64.
+
 ### Removed
 - Discontinue builds for Amazon Linux 1 and remove corresponding CI tasks.
 
