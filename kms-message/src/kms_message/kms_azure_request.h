@@ -103,6 +103,39 @@ kms_azure_request_unwrapkey_new (const char *host,
                                  size_t ciphertext_len,
                                  const kms_request_opt_t *opt);
 
+/* Constructs a wrapkey request for Azure with an explicit wrapping algorithm.
+ *
+ * Same as kms_azure_request_wrapkey_new, with an additional parameter:
+ * - algorithm: The Azure wrapping algorithm, like "RSA-OAEP-256" or "A256KW".
+ * May be NULL or empty string to use "RSA-OAEP-256".
+ */
+KMS_MSG_EXPORT (kms_request_t *)
+kms_azure_request_wrapkey_with_algorithm_new (const char *host,
+                                              const char *access_token,
+                                              const char *key_name,
+                                              const char *key_version,
+                                              const char *algorithm,
+                                              const uint8_t *plaintext,
+                                              size_t plaintext_len,
+                                              const kms_request_opt_t *opt);
+
+/* Constructs an unwrapkey request for Azure with an explicit wrapping
+ * algorithm.
+ *
+ * Same as kms_azure_request_unwrapkey_new, with an additional parameter:
+ * - algorithm: The Azure wrapping algorithm, like "RSA-OAEP-256" or "A256KW".
+ * May be NULL or empty string to use "RSA-OAEP-256".
+ */
+KMS_MSG_EXPORT (kms_request_t *)
+kms_azure_request_unwrapkey_with_algorithm_new (const char *host,
+                                                const char *access_token,
+                                                const char *key_name,
+                                                const char *key_version,
+                                                const char *algorithm,
+                                                const uint8_t *ciphertext,
+                                                size_t ciphertext_len,
+                                                const kms_request_opt_t *opt);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

@@ -1,9 +1,22 @@
 # ChangeLog
 
-## 1.21.2 [Unreleased]
+## 1.22.0 [Unreleased]
+
+### Added
+- Support an optional `keyWrapAlgorithm` field in the Azure `masterKey` to select the Azure Key Vault wrapping algorithm (e.g. `A256KW` for AES keys in Azure Key Vault Premium). The default remains `RSA-OAEP-256`. The value is stored in the data key document's `masterKey`. Key documents containing `keyWrapAlgorithm` cannot be read by earlier libmongocrypt versions.
 
 ### Removed
 - Discontinue builds for Amazon Linux 1 and remove corresponding CI tasks.
+
+## 1.21.3
+
+### Fixed
+- Fix incorrect source license. libmongocrypt source files are Apache licensed.
+
+## 1.21.2
+
+### Fixed
+- Reject duplicate fields when parsing key vault documents and FLE1 placeholders.
 
 ## 1.21.1
 

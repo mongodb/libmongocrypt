@@ -714,6 +714,13 @@ b64_test (void)
    r = kms_message_b64_pton (encoded, data, 5); /* +1 for terminator */
    KMS_ASSERT (r == 4);
    KMS_ASSERT (0 == memcmp (expected, data, 4));
+
+   /* Invalid base64 with non-ASCII (high-bit) bytes must be rejected, not
+    * read out of bounds. On platforms where char is signed, 0xD0 becomes
+    * -48, which previously indexed b64rmap out of bounds.
+    * Regression test for MONGOCRYPT-1012. */
+   r = kms_message_b64_pton ("\xD0\xA1", data, sizeof (data));
+   KMS_ASSERT (r == -1);
 }
 
 static void
@@ -786,6 +793,25 @@ kms_response_parser_test (void)
    parser = kms_response_parser_new ();
    ASSERT (!kms_response_parser_feed (
       parser, (uint8_t *) "HTTP/1.1 CREATED\r\n", 18));
+   kms_response_parser_destroy (parser);
+
+   /* A hex chunk length with many leading zeros must not overflow the
+    * position multiplier in unhexlify (signed integer overflow).
+    * Regression test for MONGOCRYPT-1013. */
+   ASSERT (unhexlify ("0000000000920eee", 16) == 0x920eee);
+   ASSERT (unhexlify ("00000000000003e7", 16) == 0x3e7);
+   ASSERT (unhexlify ("1000000000000000", 16) == -1); /* exceeds INT_MAX */
+   ASSERT (unhexlify ("0000000100000000", 16) == -1);
+
+   parser = kms_response_parser_new ();
+   ASSERT (kms_response_parser_feed (
+      parser, (uint8_t *) "HTTP/1.1 200 OK\r\n", 17));
+   ASSERT (kms_response_parser_feed (
+      parser, (uint8_t *) "Transfer-Encoding: chunked\r\n", 28));
+   ASSERT (kms_response_parser_feed (parser, (uint8_t *) "\r\n", 2));
+   /* 0x10000001 exceeds KMS_PARSER_MAX_RESPONSE_LEN (16 MiB). */
+   ASSERT (!kms_response_parser_feed (
+      parser, (uint8_t *) "0000000010000001\r\n", 18));
    kms_response_parser_destroy (parser);
 
    /* We fail if a chunk's data does not match the declared chunk size,
@@ -1407,6 +1433,84 @@ test_azure_request_path_injection (void)
    }
 }
 
+/* The wrapkey and unwrapkey requests send the requested algorithm, and default
+ * to RSA-OAEP-256. */
+static void
+test_azure_request_wrap_algorithm (void)
+{
+   uint8_t data[] = {0x01, 0x02, 0x03, 0x04};
+   kms_request_opt_t *opt;
+   kms_request_t *req;
+   char *req_str;
+
+   /* The default is RSA-OAEP-256. */
+   opt = opt_new_for_provider (KMS_REQUEST_PROVIDER_AZURE);
+   req = kms_azure_request_wrapkey_new (
+      "host", "token", "key-name", "", data, sizeof (data), opt);
+   ASSERT_REQUEST_OK (req);
+   req_str = kms_request_to_string (req);
+   ASSERT (req_str);
+   ASSERT (strstr (req_str, "\"alg\": \"RSA-OAEP-256\""));
+   free (req_str);
+   kms_request_destroy (req);
+   kms_request_opt_destroy (opt);
+
+   /* An explicit algorithm is sent for wrapkey. */
+   opt = opt_new_for_provider (KMS_REQUEST_PROVIDER_AZURE);
+   req = kms_azure_request_wrapkey_with_algorithm_new (
+      "host", "token", "key-name", "", "A256KW", data, sizeof (data), opt);
+   ASSERT_REQUEST_OK (req);
+   req_str = kms_request_to_string (req);
+   ASSERT (req_str);
+   ASSERT (strstr (req_str, "POST /keys/key-name//wrapkey?api-version=7.1"));
+   ASSERT (strstr (req_str, "\"alg\": \"A256KW\""));
+   ASSERT (!strstr (req_str, "RSA-OAEP-256"));
+   free (req_str);
+   kms_request_destroy (req);
+   kms_request_opt_destroy (opt);
+
+   /* An explicit algorithm is sent for unwrapkey. */
+   opt = opt_new_for_provider (KMS_REQUEST_PROVIDER_AZURE);
+   req = kms_azure_request_unwrapkey_with_algorithm_new (
+      "host", "token", "key-name", "", "A256KW", data, sizeof (data), opt);
+   ASSERT_REQUEST_OK (req);
+   req_str = kms_request_to_string (req);
+   ASSERT (req_str);
+   ASSERT (strstr (req_str, "POST /keys/key-name//unwrapkey?api-version=7.1"));
+   ASSERT (strstr (req_str, "\"alg\": \"A256KW\""));
+   free (req_str);
+   kms_request_destroy (req);
+   kms_request_opt_destroy (opt);
+
+   /* An empty algorithm is treated as absent. */
+   opt = opt_new_for_provider (KMS_REQUEST_PROVIDER_AZURE);
+   req = kms_azure_request_wrapkey_with_algorithm_new (
+      "host", "token", "key-name", "", "", data, sizeof (data), opt);
+   ASSERT_REQUEST_OK (req);
+   req_str = kms_request_to_string (req);
+   ASSERT (req_str);
+   ASSERT (strstr (req_str, "\"alg\": \"RSA-OAEP-256\""));
+   free (req_str);
+   kms_request_destroy (req);
+   kms_request_opt_destroy (opt);
+
+   /* The algorithm is interpolated into the JSON payload: reject characters
+    * that could alter it. */
+   {
+      const char *bad[] = {"A256KW\", \"value\": \"x", "A256\"KW", "A256KW\n"};
+      size_t i;
+      for (i = 0; i < COUNTOF (bad); i++) {
+         opt = opt_new_for_provider (KMS_REQUEST_PROVIDER_AZURE);
+         req = kms_azure_request_wrapkey_with_algorithm_new (
+            "host", "token", "key-name", "", bad[i], data, sizeof (data), opt);
+         ASSERT (NULL == kms_request_to_string (req));
+         ASSERT_REQUEST_ERROR (req, "Invalid character in Azure KMS identifier: algorithm");
+         kms_request_destroy (req);
+         kms_request_opt_destroy (opt);
+      }
+   }
+}
+
 /* An Azure key identifier must contain an alphanumeric character, so a value of only
  * dots cannot form a dot-segment in the request path. An empty key version is
  * treated as absent. */
@@ -1818,6 +1922,7 @@ main (int argc, char *argv[])
    RUN_TEST (test_azure_request_crlf_injection);
    RUN_TEST (test_azure_request_path_injection);
    RUN_TEST (test_azure_request_dot_segment);
+   RUN_TEST (test_azure_request_wrap_algorithm);
    RUN_TEST (test_gcp_request_crlf_injection);
    RUN_TEST (test_gcp_request_dot_segment);
    RUN_TEST (test_aws_request_crlf_injection);

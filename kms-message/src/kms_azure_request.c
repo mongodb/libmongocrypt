@@ -145,12 +145,16 @@ done:
    return req;
 }
 
+/* The wrapping algorithm used when none is specified. */
+#define DEFAULT_WRAP_ALGORITHM "RSA-OAEP-256"
+
 static kms_request_t *
 _wrap_unwrap_common (const char *wrap_unwrap,
                      const char *host,
                      const char *access_token,
                      const char *key_name,
                      const char *key_version,
+                     const char *algorithm,
                      const uint8_t *value,
                      size_t value_len,
                      const kms_request_opt_t *opt)
@@ -188,6 +192,15 @@ _wrap_unwrap_common (const char *wrap_unwrap,
       goto done;
    }
 
+   /* The algorithm is formatted into the JSON payload. The same character
+    * restriction as path segments rules out quotes and backslashes. */
+   if (!algorithm || !*algorithm) {
+      algorithm = DEFAULT_WRAP_ALGORITHM;
+   }
+   if (!_check_path_segment (req, "algorithm", algorithm)) {
+      goto done;
+   }
+
    if (kms_request_get_error (req)) {
       goto done;
    }
@@ -200,7 +213,7 @@ _wrap_unwrap_common (const char *wrap_unwrap,
 
    str = kms_request_str_new ();
    kms_request_str_appendf (
-      str, "{\"alg\": \"RSA-OAEP-256\", \"value\": \"%s\"}", value_base64url);
+      str, "{\"alg\": \"%s\", \"value\": \"%s\"}", algorithm, value_base64url);
    payload = kms_request_str_detach (str);
    str = kms_request_str_new ();
    kms_request_str_appendf (str, "Bearer %s", access_token);
@@ -232,19 +245,42 @@ done:
    return req;
 }
 
-/* 
+/*
  * Request has the following form:
- * 
+ *
  * POST /keys/{key-name}/{key-version}/wrapkey?api-version=7.1
  * Host: {host of key vault endpoint}
  * Authentication: Bearer {token}
  * Content-Type: application/json
- * 
+ *
  * {
  *     "alg": "RSA-OAEP-256"
  *     "value": "base64url encoded data"
  * }
+ *
+ * "alg" is `algorithm`, or RSA-OAEP-256 if `algorithm` is NULL or empty.
  */
+kms_request_t *
+kms_azure_request_wrapkey_with_algorithm_new (const char *host,
+                                              const char *access_token,
+                                              const char *key_name,
+                                              const char *key_version,
+                                              const char *algorithm,
+                                              const uint8_t *plaintext,
+                                              size_t plaintext_len,
+                                              const kms_request_opt_t *opt)
+{
+   return _wrap_unwrap_common ("wrapkey",
+                               host,
+                               access_token,
+                               key_name,
+                               key_version,
+                               algorithm,
+                               plaintext,
+                               plaintext_len,
+                               opt);
+}
+
 kms_request_t *
 kms_azure_request_wrapkey_new (const char *host,
                                const char *access_token,
@@ -254,13 +290,34 @@ kms_azure_request_wrapkey_new (const char *host,
                                size_t plaintext_len,
                                const kms_request_opt_t *opt)
 {
-   return _wrap_unwrap_common ("wrapkey",
+   return kms_azure_request_wrapkey_with_algorithm_new (host,
+                                                        access_token,
+                                                        key_name,
+                                                        key_version,
+                                                        NULL /* algorithm */,
+                                                        plaintext,
+                                                        plaintext_len,
+                                                        opt);
+}
+
+kms_request_t *
+kms_azure_request_unwrapkey_with_algorithm_new (const char *host,
+                                                const char *access_token,
+                                                const char *key_name,
+                                                const char *key_version,
+                                                const char *algorithm,
+                                                const uint8_t *ciphertext,
+                                                size_t ciphertext_len,
+                                                const kms_request_opt_t *opt)
+{
+   return _wrap_unwrap_common ("unwrapkey",
                                host,
                                access_token,
                                key_name,
                                key_version,
-                               plaintext,
-                               plaintext_len,
+                               algorithm,
+                               ciphertext,
+                               ciphertext_len,
                                opt);
 }
 
@@ -273,12 +330,12 @@ kms_azure_request_unwrapkey_new (const char *host,
                                  size_t ciphertext_len,
                                  const kms_request_opt_t *opt)
 {
-   return _wrap_unwrap_common ("unwrapkey",
-                               host,
-                               access_token,
-                               key_name,
-                               key_version,
-                               ciphertext,
-                               ciphertext_len,
-                               opt);
+   return kms_azure_request_unwrapkey_with_algorithm_new (host,
+                                                          access_token,
+                                                          key_name,
+                                                          key_version,
+                                                          NULL /* algorithm */,
+                                                          ciphertext,
+                                                          ciphertext_len,
+                                                          opt);
 }

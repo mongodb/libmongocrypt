@@ -38,13 +38,18 @@ static bool _mongocrypt_azure_kek_parse(_mongocrypt_azure_kek_t *azure,
         return false;
     }
 
+    if (!_mongocrypt_parse_optional_utf8(def, "keyWrapAlgorithm", &azure->key_wrap_algorithm, status)) {
+        return false;
+    }
+
     if (!_mongocrypt_check_allowed_fields(def,
                                           NULL /* root */,
                                           status,
                                           "provider",
                                           "keyVaultEndpoint",
                                           "keyName",
-                                          "keyVersion")) {
+                                          "keyVersion",
+                                          "keyWrapAlgorithm")) {
         return false;
     }
     return true;
@@ -258,6 +263,9 @@ bool _mongocrypt_kek_append(const _mongocrypt_kek_t *kek, bson_t *bson, mongocry
         if (kek->provider.azure.key_version) {
             BSON_APPEND_UTF8(bson, "keyVersion", kek->provider.azure.key_version);
         }
+        if (kek->provider.azure.key_wrap_algorithm) {
+            BSON_APPEND_UTF8(bson, "keyWrapAlgorithm", kek->provider.azure.key_wrap_algorithm);
+        }
     } else if (kek->kms_provider == MONGOCRYPT_KMS_PROVIDER_GCP) {
         BSON_APPEND_UTF8(bson, "projectId", kek->provider.gcp.project_id);
         BSON_APPEND_UTF8(bson, "location", kek->provider.gcp.location);
@@ -306,6 +314,7 @@ void _mongocrypt_kek_copy_to(const _mongocrypt_kek_t *src, _mongocrypt_kek_t *ds
         dst->provider.azure.key_vault_endpoint = _mongocrypt_endpoint_copy(src->provider.azure.key_vault_endpoint);
         dst->provider.azure.key_name = bson_strdup(src->provider.azure.key_name);
         dst->provider.azure.key_version = bson_strdup(src->provider.azure.key_version);
+        dst->provider.azure.key_wrap_algorithm = bson_strdup(src->provider.azure.key_wrap_algorithm);
     } else if (src->kms_provider == MONGOCRYPT_KMS_PROVIDER_GCP) {
         dst->provider.gcp.project_id = bson_strdup(src->provider.gcp.project_id);
         dst->provider.gcp.location = bson_strdup(src->provider.gcp.location);
@@ -338,6 +347,7 @@ void _mongocrypt_kek_cleanup(_mongocrypt_kek_t *kek) {
         _mongocrypt_endpoint_destroy(kek->provider.azure.key_vault_endpoint);
         bson_free(kek->provider.azure.key_name);
         bson_free(kek->provider.azure.key_version);
+        bson_free(kek->provider.azure.key_wrap_algorithm);
     } else if (kek->kms_provider == MONGOCRYPT_KMS_PROVIDER_GCP) {
         bson_free(kek->provider.gcp.project_id);
         bson_free(kek->provider.gcp.location);

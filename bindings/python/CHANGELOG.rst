@@ -1,6 +1,11 @@
 Changelog
 =========
 
+Changes in Version 1.21.4
+-------------------------
+
+- Bundle libmongocrypt 1.21.3 in release wheels.
+
 Changes in Version 1.21.3
 -------------------------
 

@@ -49,6 +49,8 @@ typedef struct {
     _mongocrypt_endpoint_t *key_vault_endpoint;
     char *key_name;
     char *key_version;
+    // key_wrap_algorithm is the optional Azure wrapping algorithm (e.g. "A256KW"). NULL means "RSA-OAEP-256".
+    char *key_wrap_algorithm;
 } _mongocrypt_azure_kek_t;
 
 typedef struct {

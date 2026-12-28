@@ -1428,13 +1428,14 @@ bool _mongocrypt_kms_ctx_init_azure_wrapkey(mongocrypt_kms_ctx_t *kms,
     BSON_ASSERT(opt);
     kms_request_opt_set_connection_close(opt, true);
     kms_request_opt_set_provider(opt, KMS_REQUEST_PROVIDER_AZURE);
-    kms->req = kms_azure_request_wrapkey_new(host,
-                                             access_token,
-                                             ctx_opts->kek.provider.azure.key_name,
-                                             ctx_opts->kek.provider.azure.key_version,
-                                             plaintext_key_material->data,
-                                             plaintext_key_material->len,
-                                             opt);
+    kms->req = kms_azure_request_wrapkey_with_algorithm_new(host,
+                                                            access_token,
+                                                            ctx_opts->kek.provider.azure.key_name,
+                                                            ctx_opts->kek.provider.azure.key_version,
+                                                            ctx_opts->kek.provider.azure.key_wrap_algorithm,
+                                                            plaintext_key_material->data,
+                                                            plaintext_key_material->len,
+                                                            opt);
 
     if (kms_request_get_error(kms->req)) {
         CLIENT_ERR("error constructing KMS wrapkey message: %s", kms_request_get_error(kms->req));
@@ -1489,13 +1490,14 @@ bool _mongocrypt_kms_ctx_init_azure_unwrapkey(mongocrypt_kms_ctx_t *kms,
     BSON_ASSERT(opt);
     kms_request_opt_set_connection_close(opt, true);
     kms_request_opt_set_provider(opt, KMS_REQUEST_PROVIDER_AZURE);
-    kms->req = kms_azure_request_unwrapkey_new(host,
-                                               access_token,
-                                               key->kek.provider.azure.key_name,
-                                               key->kek.provider.azure.key_version,
-                                               key->key_material.data,
-                                               key->key_material.len,
-                                               opt);
+    kms->req = kms_azure_request_unwrapkey_with_algorithm_new(host,
+                                                              access_token,
+                                                              key->kek.provider.azure.key_name,
+                                                              key->kek.provider.azure.key_version,
+                                                              key->kek.provider.azure.key_wrap_algorithm,
+                                                              key->key_material.data,
+                                                              key->key_material.len,
+                                                              opt);
 
     if (kms_request_get_error(kms->req)) {
         CLIENT_ERR("error constructing KMS unwrapkey message: %s", kms_request_get_error(kms->req));
