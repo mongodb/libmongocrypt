@@ -896,11 +896,7 @@ static bool _ctx_done_gcp(mongocrypt_kms_ctx_t *kms, const char *json_field) {
     BSON_ASSERT(b64_str);
     /* kms_message_b64_to_raw returns NULL on failure and does not set outlen. */
     kms->result.data = kms_message_b64_to_raw(b64_str, &outlen);
-    if (!kms->result.data) {
-        CLIENT_ERR("Failed to base64 decode response. HTTP status=%d. Response body=\n%s", http_status, body);
-        goto fail;
-    }
-    if (outlen > UINT32_MAX) {
+    if (!kms->result.data || outlen > UINT32_MAX) {
         CLIENT_ERR("Failed to base64 decode response. HTTP status=%d. Response body=\n%s", http_status, body);
         bson_free(kms->result.data);
         kms->result.data = NULL;
