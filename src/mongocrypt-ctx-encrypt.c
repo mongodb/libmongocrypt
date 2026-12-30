@@ -265,7 +265,7 @@ static bool _create_markings_cmd_bson(mongocrypt_ctx_t *ctx, bson_t *out) {
                                              &ctx->kb,
                                              out,
                                              ctx->crypt->crypt_shared.okay ? MC_CMD_SCHEMAS_FOR_CRYPT_SHARED
-                                                                    : MC_CMD_SCHEMAS_FOR_MONGOCRYPTD,
+                                                                           : MC_CMD_SCHEMAS_FOR_MONGOCRYPTD,
                                              ctx->status)) {
         return _mongocrypt_ctx_fail(ctx);
     }
