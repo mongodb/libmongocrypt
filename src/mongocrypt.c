@@ -101,7 +101,7 @@ mongocrypt_t *mongocrypt_new(void) {
     _mongocrypt_log_init(&crypt->log);
     crypt->ctx_counter = 1;
     crypt->cache_oauth = mc_mapof_kmsid_to_token_new();
-    crypt->csfle = (_mongo_crypt_v1_vtable){.okay = false};
+    crypt->crypt_shared = (_mongo_crypt_v1_vtable){.okay = false};
 
     static mlib_once_flag init_flag = MLIB_ONCE_INITIALIZER;
 
@@ -297,15 +297,16 @@ typedef struct {
     mcr_dll lib;
     /// A vtable for the functions in the DLL
     _mongo_crypt_v1_vtable vtable;
-} _loaded_csfle;
+} _loaded_crypt_shared;
 
 /**
- * @brief Attempt to open the CSFLE dynamic library and initialize a vtable for
+ * @brief Attempt to open the crypt_shared dynamic library and initialize a vtable for
  * it.
  *
  * @param status is an optional status to set an error message if `mcr_dll_open` fails.
  */
-static _loaded_csfle _try_load_csfle(const char *filepath, mongocrypt_status_t *status, _mongocrypt_log_t *log) {
+static _loaded_crypt_shared
+_try_load_crypt_shared(const char *filepath, mongocrypt_status_t *status, _mongocrypt_log_t *log) {
     // Try to open the dynamic lib
     mcr_dll lib = mcr_dll_open(filepath);
     // Check for errors, which are represented by strings
@@ -322,7 +323,7 @@ static _loaded_csfle _try_load_csfle(const char *filepath, mongocrypt_status_t *
         // Free resources, which will include the error string
         mcr_dll_close(lib);
         // Bad:
-        return (_loaded_csfle){.okay = false};
+        return (_loaded_crypt_shared){.okay = false};
     }
 
     // Construct the library vtable
@@ -346,7 +347,7 @@ static _loaded_csfle _try_load_csfle(const char *filepath, mongocrypt_status_t *
             vtable.okay = false;                                                                                       \
         }                                                                                                              \
     }
-    MONGOC_CSFLE_FUNCTIONS_X
+    MONGOC_CRYPT_SHARED_FUNCTIONS_X
 #undef X_FUNC
 
     if (!vtable.okay) {
@@ -355,7 +356,7 @@ static _loaded_csfle _try_load_csfle(const char *filepath, mongocrypt_status_t *
         if (mcr_dll_sym(lib, "mongocrypt_version")) {
             CLIENT_ERR("Tried to load crypt_shared dynamic library at path [%s] but detected libmongocrypt", filepath);
             mcr_dll_close(lib);
-            return (_loaded_csfle){.okay = false};
+            return (_loaded_crypt_shared){.okay = false};
         }
         mcr_dll_close(lib);
         _mongocrypt_log(log,
@@ -366,12 +367,12 @@ static _loaded_csfle _try_load_csfle(const char *filepath, mongocrypt_status_t *
         CLIENT_ERR("One or more required symbols are missing from crypt_shared dynamic library "
                    "[%s], so this dynamic library will not be used.",
                    filepath);
-        return (_loaded_csfle){.okay = false};
+        return (_loaded_crypt_shared){.okay = false};
     }
 
     // Success!
     _mongocrypt_log(log, MONGOCRYPT_LOG_LEVEL_INFO, "Opened crypt_shared dynamic library [%s]", filepath);
-    return (_loaded_csfle){.okay = true, .lib = lib, .vtable = vtable};
+    return (_loaded_crypt_shared){.okay = true, .lib = lib, .vtable = vtable};
 }
 
 /**
@@ -416,56 +417,58 @@ static bool _try_replace_dollar_origin(mstr *filepath, _mongocrypt_log_t *log) {
     return true;
 }
 
-static _loaded_csfle _try_find_csfle(mongocrypt_t *crypt) {
-    _loaded_csfle candidate_csfle = {0};
-    mstr csfle_cand_filepath = MSTR_NULL;
+static _loaded_crypt_shared _try_find_crypt_shared(mongocrypt_t *crypt) {
+    _loaded_crypt_shared candidate_crypt_shared = {0};
+    mstr crypt_shared_cand_filepath = MSTR_NULL;
 
     BSON_ASSERT_PARAM(crypt);
 
     if (crypt->opts.crypt_shared_lib_override_path.raw.data) {
         // If an override path was specified, skip the library searching behavior
-        csfle_cand_filepath = mstr_copy(crypt->opts.crypt_shared_lib_override_path.view);
-        if (_try_replace_dollar_origin(&csfle_cand_filepath, &crypt->log)) {
+        crypt_shared_cand_filepath = mstr_copy(crypt->opts.crypt_shared_lib_override_path.view);
+        if (_try_replace_dollar_origin(&crypt_shared_cand_filepath, &crypt->log)) {
             // Succesfully substituted $ORIGIN
             // Do not allow a plain filename to go through, as that will cause the
             // DLL load to search the system.
-            mstr_assign(&csfle_cand_filepath, mpath_absolute(csfle_cand_filepath.view, MPATH_NATIVE));
-            candidate_csfle = _try_load_csfle(csfle_cand_filepath.raw.data, crypt->status, &crypt->log);
+            mstr_assign(&crypt_shared_cand_filepath, mpath_absolute(crypt_shared_cand_filepath.view, MPATH_NATIVE));
+            candidate_crypt_shared =
+                _try_load_crypt_shared(crypt_shared_cand_filepath.raw.data, crypt->status, &crypt->log);
         }
     } else {
         // No override path was specified, so try to find it on the provided
         // search paths.
         for (int i = 0; i < crypt->opts.n_crypt_shared_lib_search_paths; ++i) {
             mstr_view cand_dir = crypt->opts.crypt_shared_lib_search_paths[i].view;
-            mstr_view csfle_filename = mstrv_lit("mongo_crypt_v1" MCR_DLL_SUFFIX);
+            mstr_view crypt_shared_filename = mstrv_lit("mongo_crypt_v1" MCR_DLL_SUFFIX);
             if (mstr_eq(cand_dir, mstrv_lit("$SYSTEM"))) {
                 // Caller wants us to search for the library on the system's default
                 // library paths. Pass only the library's filename to cause dll_open
                 // to search on the library paths.
-                mstr_assign(&csfle_cand_filepath, mstr_copy(csfle_filename));
+                mstr_assign(&crypt_shared_cand_filepath, mstr_copy(crypt_shared_filename));
             } else {
                 // Compose the candidate filepath:
-                mstr_assign(&csfle_cand_filepath, mpath_join(cand_dir, csfle_filename, MPATH_NATIVE));
-                if (!_try_replace_dollar_origin(&csfle_cand_filepath, &crypt->log)) {
+                mstr_assign(&crypt_shared_cand_filepath, mpath_join(cand_dir, crypt_shared_filename, MPATH_NATIVE));
+                if (!_try_replace_dollar_origin(&crypt_shared_cand_filepath, &crypt->log)) {
                     // Error while substituting $ORIGIN
                     continue;
                 }
             }
             // Try to load the file:
-            candidate_csfle = _try_load_csfle(csfle_cand_filepath.raw.data, NULL /* status */, &crypt->log);
-            if (candidate_csfle.okay) {
+            candidate_crypt_shared =
+                _try_load_crypt_shared(crypt_shared_cand_filepath.raw.data, NULL /* status */, &crypt->log);
+            if (candidate_crypt_shared.okay) {
                 // Stop searching:
                 break;
             }
         }
     }
 
-    mstr_free(csfle_cand_filepath);
-    return candidate_csfle;
+    mstr_free(crypt_shared_cand_filepath);
+    return candidate_crypt_shared;
 }
 
-/// Global state for the application's csfle library
-typedef struct csfle_global_lib_state {
+/// Global state for the application's crypt_shared library
+typedef struct crypt_shared_global_lib_state {
     /// Synchronization around the reference count:
     mongocrypt_mutex_t mtx;
     int refcount;
@@ -473,17 +476,17 @@ typedef struct csfle_global_lib_state {
     mcr_dll dll;
     /// vtable for the APIs:
     _mongo_crypt_v1_vtable vtable;
-    /// The global library state managed by the csfle library:
-    mongo_crypt_v1_lib *csfle_lib;
-} csfle_global_lib_state;
+    /// The global library state managed by the crypt_shared library:
+    mongo_crypt_v1_lib *crypt_shared_lib;
+} crypt_shared_global_lib_state;
 
-static csfle_global_lib_state g_csfle_state;
+static crypt_shared_global_lib_state g_crypt_shared_state;
 
-static void init_csfle_state(void) {
-    _mongocrypt_mutex_init(&g_csfle_state.mtx);
+static void init_crypt_shared_state(void) {
+    _mongocrypt_mutex_init(&g_crypt_shared_state.mtx);
 }
 
-static mlib_once_flag g_csfle_init_flag = MLIB_ONCE_INITIALIZER;
+static mlib_once_flag g_crypt_shared_init_flag = MLIB_ONCE_INITIALIZER;
 
 /**
  * @brief Verify that `found` refers to the same library that is globally loaded
@@ -491,14 +494,14 @@ static mlib_once_flag g_csfle_init_flag = MLIB_ONCE_INITIALIZER;
  *
  * @param crypt The requesting mongocrypt_t. Error information may be set
  * through here.
- * @param found The result of _try_load_csfle()
+ * @param found The result of _try_load_crypt_shared()
  * @return true If `found` matches the global state
  * @return false Otherwise
  *
- * @note This function assumes that the global csfle state is valid and will not
+ * @note This function assumes that the global crypt_shared state is valid and will not
  * be destroyed by any other thread. (One must hold the reference count >= 1)
  */
-static bool _validate_csfle_singleton(mongocrypt_t *crypt, _loaded_csfle found) {
+static bool _validate_crypt_shared_singleton(mongocrypt_t *crypt, _loaded_crypt_shared found) {
     mongocrypt_status_t *status;
 
     BSON_ASSERT_PARAM(crypt);
@@ -507,15 +510,15 @@ static bool _validate_csfle_singleton(mongocrypt_t *crypt, _loaded_csfle found) 
         _mongocrypt_log(&crypt->log,
                         MONGOCRYPT_LOG_LEVEL_WARNING,
                         "Cannot get path of loaded library on this platform. Skipping validation to ensure "
-                        "exactly one csfle library is loaded.");
+                        "exactly one crypt_shared library is loaded.");
         return true;
     }
 
     status = crypt->status;
 
-    // Path to the existing loaded csfle:
-    mcr_dll_path_result existing_path_ = mcr_dll_path(g_csfle_state.dll);
-    assert(existing_path_.path.raw.data && "Failed to get path to already-loaded csfle library");
+    // Path to the existing loaded crypt_shared:
+    mcr_dll_path_result existing_path_ = mcr_dll_path(g_crypt_shared_state.dll);
+    assert(existing_path_.path.raw.data && "Failed to get path to already-loaded crypt_shared library");
     mstr_view existing_path = existing_path_.path.view;
     bool okay = true;
     if (!found.okay) {
@@ -530,7 +533,7 @@ static bool _validate_csfle_singleton(mongocrypt_t *crypt, _loaded_csfle found) 
         mcr_dll_path_result found_path = mcr_dll_path(found.lib);
         assert(found_path.path.raw.data
                && "Failed to get the dynamic library filepath of the library that "
-                  "was loaded for csfle");
+                  "was loaded for crypt_shared");
         if (!mstr_eq(found_path.path.view, existing_path)) {
             // Our find-result should only ever find the existing same library.
             // Error:
@@ -551,69 +554,70 @@ static bool _validate_csfle_singleton(mongocrypt_t *crypt, _loaded_csfle found) 
 }
 
 /**
- * @brief Drop a reference count to the global csfle loaded library.
+ * @brief Drop a reference count to the global crypt_shared loaded library.
  *
  * This should be called as part of mongocrypt_t destruction following a
- * successful loading of csfle.
+ * successful loading of crypt_shared.
  */
-static void _csfle_drop_global_ref(void) {
-    mlib_call_once(&g_csfle_init_flag, init_csfle_state);
+static void _crypt_shared_drop_global_ref(void) {
+    mlib_call_once(&g_crypt_shared_init_flag, init_crypt_shared_state);
 
-    MONGOCRYPT_WITH_MUTEX(g_csfle_state.mtx) {
-        assert(g_csfle_state.refcount > 0);
-        int new_rc = --g_csfle_state.refcount;
+    MONGOCRYPT_WITH_MUTEX(g_crypt_shared_state.mtx) {
+        assert(g_crypt_shared_state.refcount > 0);
+        int new_rc = --g_crypt_shared_state.refcount;
         if (new_rc == 0) {
-            mongo_crypt_v1_status *status = g_csfle_state.vtable.status_create();
-            const int destroy_rc = g_csfle_state.vtable.lib_destroy(g_csfle_state.csfle_lib, status);
+            mongo_crypt_v1_status *status = g_crypt_shared_state.vtable.status_create();
+            const int destroy_rc =
+                g_crypt_shared_state.vtable.lib_destroy(g_crypt_shared_state.crypt_shared_lib, status);
             if (destroy_rc != MONGO_CRYPT_V1_SUCCESS && status) {
                 fprintf(stderr,
-                        "csfle lib_destroy() failed: %s [Error %d, code %d]\n",
-                        g_csfle_state.vtable.status_get_explanation(status),
-                        g_csfle_state.vtable.status_get_error(status),
-                        g_csfle_state.vtable.status_get_code(status));
+                        "crypt_shared lib_destroy() failed: %s [Error %d, code %d]\n",
+                        g_crypt_shared_state.vtable.status_get_explanation(status),
+                        g_crypt_shared_state.vtable.status_get_error(status),
+                        g_crypt_shared_state.vtable.status_get_code(status));
             }
-            g_csfle_state.vtable.status_destroy(status);
+            g_crypt_shared_state.vtable.status_destroy(status);
 #ifndef __linux__
-            mcr_dll_close(g_csfle_state.dll);
+            mcr_dll_close(g_crypt_shared_state.dll);
 #else
-            /// NOTE: On Linux, skip closing the CSFLE library itself, since a bug in
+            /// NOTE: On Linux, skip closing the crypt_shared library itself, since a bug in
             /// the way ld-linux and GCC interact causes static destructors to not run
             /// during dlclose(). Still, free the error string:
             ///
             /// Please see: https://jira.mongodb.org/browse/SERVER-63710
-            mstr_free(g_csfle_state.dll.error_string);
+            mstr_free(g_crypt_shared_state.dll.error_string);
 #endif
         }
     }
 }
 
 /**
- * @brief Following a call to _try_find_csfle, reconcile the result with the
- * current application-global csfle status.
+ * @brief Following a call to _try_find_crypt_shared, reconcile the result with the
+ * current application-global crypt_shared status.
  *
- * csfle contains global state that can only be loaded once for the entire
+ * crypt_shared contains global state that can only be loaded once for the entire
  * application. For this reason, there is a global object that manages the
  * loaded library. Attempts to create more than one mongocrypt_t that all
- * request csfle requires that all instances attempt to open the same csfle
+ * request crypt_shared requires that all instances attempt to open the same crypt_shared
  * library.
  *
- * This function checks if there is already a csfle loaded for the process. If
+ * This function checks if there is already a crypt_shared loaded for the process. If
  * there is, we validate that the given find-result found the same library
  * that is already loaded. If not, then this function sets an error and returns
  * `false`.
  *
- * If there was no prior loaded csfle and the find-result indicates that it
+ * If there was no prior loaded crypt_shared and the find-result indicates that it
  * found the library, this function will store the find-result in the global
- * state for later calls to mongocrypt_init() that request csfle.
+ * state for later calls to mongocrypt_init() that request crypt_shared.
  *
  * This function performs reference counting on the global state. Following a
  * successful call to this function (i.e. it returns `true`), one must have a
- * corresponding call to _csfle_drop_global_ref(), which will release the
+ * corresponding call to _crypt_shared_drop_global_ref(), which will release the
  * resources acquired by this function.
  *
  * @param crypt The requesting mongocrypt_t instance. An error may be set
  * through this object.
- * @param found The result of _try_find_csfle().
+ * @param found The result of _try_find_crypt_shared().
  * @return true Upon success AND `found->okay`
  * @return false Otherwise.
  *
@@ -621,27 +625,27 @@ static void _csfle_drop_global_ref(void) {
  * the library referenced by `found`. The caller should release `found->lib`
  * regardless.
  */
-static bool _csfle_replace_or_take_validate_singleton(mongocrypt_t *crypt, _loaded_csfle *found) {
-    mlib_call_once(&g_csfle_init_flag, init_csfle_state);
+static bool _crypt_shared_replace_or_take_validate_singleton(mongocrypt_t *crypt, _loaded_crypt_shared *found) {
+    mlib_call_once(&g_crypt_shared_init_flag, init_crypt_shared_state);
 
-    // If we have a loaded library, create a csfle_status object to use with
+    // If we have a loaded library, create a crypt_shared_status object to use with
     // lib_create
-    mongo_crypt_v1_status *csfle_status = NULL;
+    mongo_crypt_v1_status *crypt_shared_status = NULL;
 
     BSON_ASSERT_PARAM(crypt);
     BSON_ASSERT_PARAM(found);
 
     if (found->okay) {
         // Create the status. Note that this may fail, so do not assume
-        // csfle_status is non-null.
-        csfle_status = found->vtable.status_create();
+        // crypt_shared_status is non-null.
+        crypt_shared_status = found->vtable.status_create();
     }
 
     /**
      * Atomically:
      *
      * 1. If there is an existing global library, increment its reference count.
-     * 2. Otherwise, if we have successfully loaded a new csfle, replace the
+     * 2. Otherwise, if we have successfully loaded a new crypt_shared, replace the
      *    global library and set its reference count to 1.
      * 3. Otherwise, do nothing.
      */
@@ -652,26 +656,26 @@ static bool _csfle_replace_or_take_validate_singleton(mongocrypt_t *crypt, _load
         LIB_CREATE_FAILED,
     } action;
 
-    MONGOCRYPT_WITH_MUTEX(g_csfle_state.mtx) {
-        if (g_csfle_state.refcount) {
-            // Increment the refcount to prevent the global csfle library from
+    MONGOCRYPT_WITH_MUTEX(g_crypt_shared_state.mtx) {
+        if (g_crypt_shared_state.refcount) {
+            // Increment the refcount to prevent the global crypt_shared library from
             // disappearing
-            ++g_csfle_state.refcount;
+            ++g_crypt_shared_state.refcount;
             action = TOOK_REFERENCE;
         } else if (found->okay) {
-            // We have found csfle, and no one else is holding one. Our result will
+            // We have found crypt_shared, and no one else is holding one. Our result will
             // now become the global result.
-            // Create the single csfle_lib object for the application:
-            mongo_crypt_v1_lib *csfle_lib = found->vtable.lib_create(csfle_status);
-            if (csfle_lib == NULL) {
+            // Create the single crypt_shared_lib object for the application:
+            mongo_crypt_v1_lib *crypt_shared_lib = found->vtable.lib_create(crypt_shared_status);
+            if (crypt_shared_lib == NULL) {
                 // Creation failed:
                 action = LIB_CREATE_FAILED;
             } else {
                 // Creation succeeded: Store the result:
-                g_csfle_state.dll = found->lib;
-                g_csfle_state.vtable = found->vtable;
-                g_csfle_state.csfle_lib = csfle_lib;
-                g_csfle_state.refcount = 1;
+                g_crypt_shared_state.dll = found->lib;
+                g_crypt_shared_state.vtable = found->vtable;
+                g_crypt_shared_state.crypt_shared_lib = crypt_shared_lib;
+                g_crypt_shared_state.refcount = 1;
                 action = REPLACED_GLOBAL;
             }
         } else {
@@ -685,31 +689,31 @@ static bool _csfle_replace_or_take_validate_singleton(mongocrypt_t *crypt, _load
     mstr message = MSTR_NULL;
     int err = 0;
     int code = 0;
-    if (csfle_status) {
+    if (crypt_shared_status) {
         assert(found->okay);
-        message = mstr_copy_cstr(found->vtable.status_get_explanation(csfle_status));
-        err = found->vtable.status_get_error(csfle_status);
-        code = found->vtable.status_get_code(csfle_status);
-        found->vtable.status_destroy(csfle_status);
+        message = mstr_copy_cstr(found->vtable.status_get_explanation(crypt_shared_status));
+        err = found->vtable.status_get_error(crypt_shared_status);
+        code = found->vtable.status_get_code(crypt_shared_status);
+        found->vtable.status_destroy(crypt_shared_status);
     }
 
-    bool have_csfle = true;
+    bool have_crypt_shared = true;
     switch (action) {
     case TOOK_REFERENCE: {
-        const bool is_valid = _validate_csfle_singleton(crypt, *found);
+        const bool is_valid = _validate_crypt_shared_singleton(crypt, *found);
         if (!is_valid) {
             //  We've failed validation, so we're not going to continue to
             //  reference the global instance it. Drop it now:
-            _csfle_drop_global_ref();
+            _crypt_shared_drop_global_ref();
         }
-        have_csfle = is_valid;
+        have_crypt_shared = is_valid;
         break;
     }
     case REPLACED_GLOBAL:
         // Reset the library in the caller so they can't unload the DLL. The DLL
         // is now managed in the global variable.
         found->lib = MCR_DLL_NULL;
-        have_csfle = true;
+        have_crypt_shared = true;
         break;
     case LIB_CREATE_FAILED:
         if (!message.raw.data) {
@@ -717,35 +721,35 @@ static bool _csfle_replace_or_take_validate_singleton(mongocrypt_t *crypt, _load
             _mongocrypt_set_error(crypt->status,
                                   MONGOCRYPT_STATUS_ERROR_CRYPT_SHARED,
                                   MONGOCRYPT_GENERIC_ERROR_CODE,
-                                  "csfle lib_create() failed");
+                                  "crypt_shared lib_create() failed");
         } else {
-            // Record the message, error, and code from csfle about the failure
+            // Record the message, error, and code from crypt_shared about the failure
             _mongocrypt_set_error(crypt->status,
                                   MONGOCRYPT_STATUS_ERROR_CRYPT_SHARED,
                                   MONGOCRYPT_GENERIC_ERROR_CODE,
-                                  "csfle lib_create() failed: %s [Error %d, code %d]",
+                                  "crypt_shared lib_create() failed: %s [Error %d, code %d]",
                                   message.raw.data,
                                   err,
                                   code);
         }
-        have_csfle = false;
+        have_crypt_shared = false;
         break;
     case DID_NOTHING:
-    default: have_csfle = false; break;
+    default: have_crypt_shared = false; break;
     }
 
     mstr_free(message);
-    return have_csfle;
+    return have_crypt_shared;
 }
 
 /**
- * @return true If the given mongocrypt wants csfle
+ * @return true If the given mongocrypt wants crypt_shared
  * @return false Otherwise
  *
- * @note "Requesting csfle" means that it has set at least one search path OR
+ * @note "Requesting crypt_shared" means that it has set at least one search path OR
  * has set the override path
  */
-static bool _wants_csfle(mongocrypt_t *c) {
+static bool _wants_crypt_shared(mongocrypt_t *c) {
     BSON_ASSERT_PARAM(c);
 
     if (c->opts.bypass_query_analysis) {
@@ -755,23 +759,23 @@ static bool _wants_csfle(mongocrypt_t *c) {
 }
 
 /**
- * @brief Try to enable csfle for the given mongocrypt
+ * @brief Try to enable crypt_shared for the given mongocrypt
  *
- * @param crypt The crypt object for which we should enable csfle
+ * @param crypt The crypt object for which we should enable crypt_shared
  * @return true If no errors occurred
  * @return false Otherwise
  *
- * @note Returns `true` even if loading fails to find the csfle library on the
+ * @note Returns `true` even if loading fails to find the crypt_shared library on the
  * requested paths. `false` is only for hard-errors, which includes failure to
  * load from the override path.
  */
-static bool _try_enable_csfle(mongocrypt_t *crypt) {
+static bool _try_enable_crypt_shared(mongocrypt_t *crypt) {
     mongocrypt_status_t *status;
-    _loaded_csfle found;
+    _loaded_crypt_shared found;
 
     BSON_ASSERT_PARAM(crypt);
 
-    found = _try_find_csfle(crypt);
+    found = _try_find_crypt_shared(crypt);
 
     status = crypt->status;
 
@@ -787,13 +791,13 @@ static bool _try_enable_csfle(mongocrypt_t *crypt) {
     }
 
     // Attempt to validate the try-find result against the global state:
-    const bool got_csfle = _csfle_replace_or_take_validate_singleton(crypt, &found);
+    const bool got_crypt_shared = _crypt_shared_replace_or_take_validate_singleton(crypt, &found);
     // Close the lib we found (may have been stolen in validate_singleton())
     mcr_dll_close(found.lib);
 
-    if (got_csfle) {
-        crypt->csfle = g_csfle_state.vtable;
-        crypt->csfle_lib = g_csfle_state.csfle_lib;
+    if (got_crypt_shared) {
+        crypt->crypt_shared = g_crypt_shared_state.vtable;
+        crypt->crypt_shared_lib = g_crypt_shared_state.crypt_shared_lib;
     }
     // In cast of failure, validate_singleton() will set a non-ok status.
     return mongocrypt_status_type(status) == MONGOCRYPT_STATUS_OK;
@@ -834,12 +838,12 @@ bool mongocrypt_init(mongocrypt_t *crypt) {
 #endif
     }
 
-    if (!_wants_csfle(crypt)) {
-        // User does not want csfle. Just succeed.
+    if (!_wants_crypt_shared(crypt)) {
+        // User does not want crypt_shared. Just succeed.
         return true;
     }
 
-    return _try_enable_csfle(crypt);
+    return _try_enable_crypt_shared(crypt);
 }
 
 bool mongocrypt_is_crypto_available(void) {
@@ -880,9 +884,9 @@ void mongocrypt_destroy(mongocrypt_t *crypt) {
     bson_free(crypt->crypto);
     mc_mapof_kmsid_to_token_destroy(crypt->cache_oauth);
 
-    if (crypt->csfle.okay) {
-        _csfle_drop_global_ref();
-        crypt->csfle.okay = false;
+    if (crypt->crypt_shared.okay) {
+        _crypt_shared_drop_global_ref();
+        crypt->crypt_shared.okay = false;
     }
 
     bson_free(crypt);
@@ -891,13 +895,13 @@ void mongocrypt_destroy(mongocrypt_t *crypt) {
 const char *mongocrypt_crypt_shared_lib_version_string(const mongocrypt_t *crypt, uint32_t *len) {
     BSON_ASSERT_PARAM(crypt);
 
-    if (!crypt->csfle.okay) {
+    if (!crypt->crypt_shared.okay) {
         if (len) {
             *len = 0;
         }
         return NULL;
     }
-    const char *version = crypt->csfle.get_version_str();
+    const char *version = crypt->crypt_shared.get_version_str();
     if (len) {
         *len = (uint32_t)(strlen(version));
     }
@@ -907,10 +911,10 @@ const char *mongocrypt_crypt_shared_lib_version_string(const mongocrypt_t *crypt
 uint64_t mongocrypt_crypt_shared_lib_version(const mongocrypt_t *crypt) {
     BSON_ASSERT_PARAM(crypt);
 
-    if (!crypt->csfle.okay) {
+    if (!crypt->crypt_shared.okay) {
         return 0;
     }
-    return crypt->csfle.get_version();
+    return crypt->crypt_shared.get_version();
 }
 
 bool _mongocrypt_check_no_embedded_nul(const char *str, uint32_t len, const char *what, mongocrypt_status_t *status) {

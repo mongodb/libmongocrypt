@@ -196,7 +196,7 @@ static bool _mongo_feed_collinfo(mongocrypt_ctx_t *ctx, mongocrypt_binary_t *in)
     return true;
 }
 
-static bool _try_run_csfle_marking(mongocrypt_ctx_t *ctx);
+static bool _try_run_crypt_shared_marking(mongocrypt_ctx_t *ctx);
 
 static bool _mongo_done_collinfo(mongocrypt_ctx_t *ctx) {
     _mongocrypt_ctx_encrypt_t *ectx;
@@ -221,7 +221,7 @@ static bool _mongo_done_collinfo(mongocrypt_ctx_t *ctx) {
         return _mongocrypt_ctx_state_from_key_broker(ctx);
     }
     ectx->parent.state = MONGOCRYPT_CTX_NEED_MONGO_MARKINGS;
-    return _try_run_csfle_marking(ctx);
+    return _try_run_crypt_shared_marking(ctx);
 }
 
 static const char *_mongo_db_collinfo(mongocrypt_ctx_t *ctx) {
@@ -264,7 +264,7 @@ static bool _create_markings_cmd_bson(mongocrypt_ctx_t *ctx, bson_t *out) {
     if (!mc_schema_broker_add_schemas_to_cmd(ectx->sb,
                                              &ctx->kb,
                                              out,
-                                             ctx->crypt->csfle.okay ? MC_CMD_SCHEMAS_FOR_CRYPT_SHARED
+                                             ctx->crypt->crypt_shared.okay ? MC_CMD_SCHEMAS_FOR_CRYPT_SHARED
                                                                     : MC_CMD_SCHEMAS_FOR_MONGOCRYPTD,
                                              ctx->status)) {
         return _mongocrypt_ctx_fail(ctx);
@@ -516,7 +516,7 @@ static bool _mongo_done_keys(mongocrypt_ctx_t *ctx) {
             // Restart key broker to request additional keys for encrypting values:
             _mongocrypt_key_broker_restart(&ctx->kb);
             ctx->state = MONGOCRYPT_CTX_NEED_MONGO_MARKINGS;
-            return _try_run_csfle_marking(ctx);
+            return _try_run_crypt_shared_marking(ctx);
         }
     }
 
@@ -547,14 +547,14 @@ static bool _kms_done(mongocrypt_ctx_t *ctx) {
             // Restart key broker to request additional keys for encrypting values:
             _mongocrypt_key_broker_restart(&ctx->kb);
             ctx->state = MONGOCRYPT_CTX_NEED_MONGO_MARKINGS;
-            return _try_run_csfle_marking(ctx);
+            return _try_run_crypt_shared_marking(ctx);
         }
     }
     return _mongocrypt_ctx_state_from_key_broker(ctx);
 }
 
 /**
- * @brief Append $db to a command being passed to csfle.
+ * @brief Append $db to a command being passed to crypt_shared.
  */
 static bool _add_dollar_db(const char *cmd_name, bson_t *cmd, const char *cmd_db, mongocrypt_status_t *status) {
     bson_t out = BSON_INITIALIZER;
@@ -577,12 +577,12 @@ static bool _add_dollar_db(const char *cmd_name, bson_t *cmd, const char *cmd_db
         goto success;
     }
 
-    // The "explain" command for csfle is a special case.
-    // csfle expects "$db" to be nested in the "explain" document and match the
+    // The "explain" command for crypt_shared is a special case.
+    // crypt_shared expects "$db" to be nested in the "explain" document and match the
     // top-level "$db". Example:
     // {
     //    "explain": {
-    //       "find": "to-csfle"
+    //       "find": "to-crypt_shared"
     //       "$db": "db"
     //    }
     //    "$db": "db"
@@ -629,18 +629,18 @@ fail:
 }
 
 /**
- * @brief Attempt to generate csfle markings using a csfle dynamic library.
+ * @brief Attempt to generate crypt_shared markings using a crypt_shared dynamic library.
  *
  * @param ctx A context which has state NEED_MONGO_MARKINGS
  * @return true On success
  * @return false On error.
  *
  * This should be called only when we are ready for markings in the command
- * document. This function will only do anything if the csfle dynamic library
+ * document. This function will only do anything if the crypt_shared dynamic library
  * is loaded, otherwise it returns success immediately and leaves the state
  * as NEED_MONGO_MARKINGS.
  *
- * If csfle is loaded, this function will request the csfle library generate a
+ * If crypt_shared is loaded, this function will request the crypt_shared library generate a
  * marked command document based on the caller's schema. If successful, the
  * state will be changed via @ref _mongo_done_markings().
  *
@@ -649,11 +649,11 @@ fail:
  * to generate the markings by passing a special command to a mongocryptd daemon
  * process. Instead, we'll do it ourselves here, if possible.
  */
-static bool _try_run_csfle_marking(mongocrypt_ctx_t *ctx) {
+static bool _try_run_crypt_shared_marking(mongocrypt_ctx_t *ctx) {
     BSON_ASSERT_PARAM(ctx);
 
     BSON_ASSERT(ctx->state == MONGOCRYPT_CTX_NEED_MONGO_MARKINGS
-                && "_try_run_csfle_marking() should only be called when mongocrypt is "
+                && "_try_run_crypt_shared_marking() should only be called when mongocrypt is "
                    "ready for markings");
 
     _mongocrypt_ctx_encrypt_t *ectx = (_mongocrypt_ctx_encrypt_t *)ctx;
@@ -661,15 +661,15 @@ static bool _try_run_csfle_marking(mongocrypt_ctx_t *ctx) {
     BSON_ASSERT(ctx->crypt);
 
     // We have a valid schema and just need to mark the fields for encryption
-    if (!ctx->crypt->csfle.okay) {
-        // We don't have a csfle library to use to obtain the markings. It's up to
+    if (!ctx->crypt->crypt_shared.okay) {
+        // We don't have a crypt_shared library to use to obtain the markings. It's up to
         // caller to resolve them.
         return true;
     }
 
-    _mongo_crypt_v1_vtable csfle = ctx->crypt->csfle;
-    mongo_crypt_v1_lib *csfle_lib = ctx->crypt->csfle_lib;
-    BSON_ASSERT(csfle_lib);
+    _mongo_crypt_v1_vtable crypt_shared = ctx->crypt->crypt_shared;
+    mongo_crypt_v1_lib *crypt_shared_lib = ctx->crypt->crypt_shared_lib;
+    BSON_ASSERT(crypt_shared_lib);
     bool okay = false;
 
     // Obtain the command for markings
@@ -685,7 +685,7 @@ static bool _try_run_csfle_marking(mongocrypt_ctx_t *ctx) {
         goto fail_create_cmd;
     }
 
-    const char *version_str = ctx->crypt->csfle.get_version_str();
+    const char *version_str = ctx->crypt->crypt_shared.get_version_str();
     // Examples:
     // mongo_crypt_v1-dev-8.0.0
     // mongo_crypt_v1-dev-8.1.0-alpha3-245-ge1c2344
@@ -694,37 +694,37 @@ static bool _try_run_csfle_marking(mongocrypt_ctx_t *ctx) {
         version_str += strlen("mongo_crypt_v1-dev-");
     }
 
-#define CHECK_CSFLE_ERROR(Func, FailLabel)                                                                             \
+#define CHECK_CRYPT_SHARED_ERROR(Func, FailLabel)                                                                      \
     if (1) {                                                                                                           \
-        if (csfle.status_get_error(status)) {                                                                          \
+        if (crypt_shared.status_get_error(status)) {                                                                   \
             _mongocrypt_set_error(ctx->status,                                                                         \
                                   MONGOCRYPT_STATUS_ERROR_CRYPT_SHARED,                                                \
                                   MONGOCRYPT_GENERIC_ERROR_CODE,                                                       \
                                   "[crypt_shared %s] " #Func " failed: %s [Error %d, code %d]",                        \
                                   version_str,                                                                         \
-                                  csfle.status_get_explanation(status),                                                \
-                                  csfle.status_get_error(status),                                                      \
-                                  csfle.status_get_code(status));                                                      \
+                                  crypt_shared.status_get_explanation(status),                                         \
+                                  crypt_shared.status_get_error(status),                                               \
+                                  crypt_shared.status_get_code(status));                                               \
             _mongocrypt_ctx_fail(ctx);                                                                                 \
             goto FailLabel;                                                                                            \
         }                                                                                                              \
     } else                                                                                                             \
         ((void)0)
 
-    mongo_crypt_v1_status *status = csfle.status_create();
+    mongo_crypt_v1_status *status = crypt_shared.status_create();
     BSON_ASSERT(status);
 
-    mongo_crypt_v1_query_analyzer *qa = csfle.query_analyzer_create(csfle_lib, status);
-    CHECK_CSFLE_ERROR("query_analyzer_create", fail_qa_create);
+    mongo_crypt_v1_query_analyzer *qa = crypt_shared.query_analyzer_create(crypt_shared_lib, status);
+    CHECK_CRYPT_SHARED_ERROR("query_analyzer_create", fail_qa_create);
 
     uint32_t marked_bson_len = 0;
-    uint8_t *marked_bson = csfle.analyze_query(qa,
-                                               bson_get_data(&cmd),
-                                               ectx->target_ns,
-                                               (uint32_t)strlen(ectx->target_ns),
-                                               &marked_bson_len,
-                                               status);
-    CHECK_CSFLE_ERROR("analyze_query", fail_analyze_query);
+    uint8_t *marked_bson = crypt_shared.analyze_query(qa,
+                                                      bson_get_data(&cmd),
+                                                      ectx->target_ns,
+                                                      (uint32_t)strlen(ectx->target_ns),
+                                                      &marked_bson_len,
+                                                      status);
+    CHECK_CRYPT_SHARED_ERROR("analyze_query", fail_analyze_query);
 
     // Copy out the marked document.
     mongocrypt_binary_t *marked = mongocrypt_binary_new_from_data(marked_bson, marked_bson_len);
@@ -733,7 +733,7 @@ static bool _try_run_csfle_marking(mongocrypt_ctx_t *ctx) {
         _mongocrypt_set_error(ctx->status,
                               MONGOCRYPT_STATUS_ERROR_CLIENT,
                               MONGOCRYPT_GENERIC_ERROR_CODE,
-                              "Consuming the generated csfle markings failed: %s",
+                              "Consuming the generated crypt_shared markings failed: %s",
                               mongocrypt_status_message(ctx->status, NULL /* len */));
         goto fail_feed_markings;
     }
@@ -744,17 +744,17 @@ static bool _try_run_csfle_marking(mongocrypt_ctx_t *ctx) {
         _mongocrypt_set_error(ctx->status,
                               MONGOCRYPT_STATUS_ERROR_CLIENT,
                               MONGOCRYPT_GENERIC_ERROR_CODE,
-                              "Finalizing the generated csfle markings failed: %s",
+                              "Finalizing the generated crypt_shared markings failed: %s",
                               mongocrypt_status_message(ctx->status, NULL /* len */));
     }
 
 fail_feed_markings:
     mongocrypt_binary_destroy(marked);
-    csfle.bson_free(marked_bson);
+    crypt_shared.bson_free(marked_bson);
 fail_analyze_query:
-    csfle.query_analyzer_destroy(qa);
+    crypt_shared.query_analyzer_destroy(qa);
 fail_qa_create:
-    csfle.status_destroy(status);
+    crypt_shared.status_destroy(status);
 fail_create_cmd:
     bson_destroy(&cmd);
     return okay;
@@ -1127,7 +1127,7 @@ _fle2_strip_encryptionInformation(const char *cmd_name, bson_t *cmd /* in and ou
     }
 
     // The 'explain' command is a special case.
-    // 'encryptionInformation' is returned from mongocryptd and csfle nested
+    // 'encryptionInformation' is returned from mongocryptd and crypt_shared nested
     // inside 'explain'. Example:
     // {
     //    "explain": {
@@ -1320,7 +1320,7 @@ static bool _fle2_finalize(mongocrypt_ctx_t *ctx, mongocrypt_binary_t *out) {
     const char *command_name = ectx->cmd_name;
 
     /* Remove the 'encryptionInformation' field. It is appended in the response
-     * from mongocryptd or csfle. */
+     * from mongocryptd or crypt_shared. */
     if (!_fle2_strip_encryptionInformation(command_name, &converted, ctx->status)) {
         bson_destroy(&converted);
         return _mongocrypt_ctx_fail(ctx);
@@ -2516,7 +2516,7 @@ static bool needs_ismaster_check(mongocrypt_ctx_t *ctx) {
 
     BSON_ASSERT_PARAM(ctx);
 
-    bool using_mongocryptd = !ectx->bypass_query_analysis && !ctx->crypt->csfle.okay;
+    bool using_mongocryptd = !ectx->bypass_query_analysis && !ctx->crypt->crypt_shared.okay;
 
     if (!using_mongocryptd) {
         return false;
@@ -2885,11 +2885,11 @@ static bool mongocrypt_ctx_encrypt_ismaster_done(mongocrypt_ctx_t *ctx) {
         }
     }
 
-    if (ctx->crypt->csfle.okay) {
+    if (ctx->crypt->crypt_shared.okay) {
         if (mc_schema_broker_has_multiple_requests(ectx->sb)) {
             // Ensure crypt_shared supports multiple schemas.
-            uint64_t version = ctx->crypt->csfle.get_version();
-            const char *version_str = ctx->crypt->csfle.get_version_str();
+            uint64_t version = ctx->crypt->crypt_shared.get_version();
+            const char *version_str = ctx->crypt->crypt_shared.get_version_str();
             if (version < CRYPT_SHARED_8_1) {
                 mongocrypt_status_t *status = ctx->status;
                 CLIENT_ERR("Encrypting '%s' requires multiple schemas. Detected crypt_shared with version %s, but "
@@ -2972,13 +2972,13 @@ static bool mongocrypt_ctx_encrypt_ismaster_done(mongocrypt_ctx_t *ctx) {
              * Finish key requests.
              */
             if (_all_key_requests_satisfied(&ctx->kb) && ectx->need_keys_for_encryptedFields) {
-                return _try_run_csfle_marking(ctx);
+                return _try_run_crypt_shared_marking(ctx);
             }
             _mongocrypt_key_broker_requests_done(&ctx->kb);
             return _mongocrypt_ctx_state_from_key_broker(ctx);
         }
         // We're ready for markings. Try to generate them ourself.
-        return _try_run_csfle_marking(ctx);
+        return _try_run_crypt_shared_marking(ctx);
     } else {
         // Other state, return to caller.
         return true;
