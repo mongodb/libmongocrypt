@@ -75,7 +75,7 @@ void _mongocrypt_set_error(mongocrypt_status_t *status,
                            ...);
 
 typedef struct _mongo_crypt_v1_vtable {
-#define MONGOC_CSFLE_FUNCTIONS_X                                                                                       \
+#define MONGOC_CRYPT_SHARED_FUNCTIONS_X                                                                                \
     /* status methods */                                                                                               \
     X_FUNC(status_create, mongo_crypt_v1_status *, void)                                                               \
     X_FUNC(status_destroy, void, mongo_crypt_v1_status *status)                                                        \
@@ -101,11 +101,11 @@ typedef struct _mongo_crypt_v1_vtable {
            mongo_crypt_v1_status *status)                                                                              \
     X_FUNC(get_version, uint64_t, void)                                                                                \
     X_FUNC(get_version_str, const char *, void)                                                                        \
-    /* Free bson data created by csfle */                                                                              \
+    /* Free bson data created by crypt_shared */                                                                       \
     X_FUNC(bson_free, void, uint8_t *bson)
 
 #define X_FUNC(Name, RetType, ...) RetType (*Name)(__VA_ARGS__);
-    MONGOC_CSFLE_FUNCTIONS_X
+    MONGOC_CRYPT_SHARED_FUNCTIONS_X
 #undef X_FUNC
 
     /// Whether the vtable is valid and complete
@@ -125,10 +125,10 @@ struct _mongocrypt_t {
     /* A counter, protected by mutex, for generating unique context ids */
     uint32_t ctx_counter;
     mc_mapof_kmsid_to_token_t *cache_oauth;
-    /// A CSFLE DLL vtable, initialized by mongocrypt_init
-    _mongo_crypt_v1_vtable csfle;
-    /// Pointer to the global csfle_lib object. Should not be freed directly.
-    mongo_crypt_v1_lib *csfle_lib;
+    /// A crypt_shared DLL vtable, initialized by mongocrypt_init
+    _mongo_crypt_v1_vtable crypt_shared;
+    /// Pointer to the global crypt_shared_lib object. Should not be freed directly.
+    mongo_crypt_v1_lib *crypt_shared_lib;
     bool retry_enabled;
     bool multiple_collinfo_enabled;
 };
