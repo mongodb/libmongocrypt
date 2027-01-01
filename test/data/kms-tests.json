@@ -164,6 +164,30 @@
     "expect": "ok"
   },
   {
+    "description": "Too large expires_in in oauth response",
+    "ctx": ["azure_oauth_datakey", "azure_oauth_decrypt", "gcp_oauth_datakey", "gcp_oauth_decrypt"],
+    "http_reply": [
+      "HTTP/1.1 200 OK\r\n",
+      "Content-Type: application/json; charset=utf-8\r\n",
+      "Content-Length: 72\r\n",
+      "\r\n",
+      "{\"token_type\":\"Bearer\",\"expires_in\":9223372036855,\"access_token\":\"AAAA\"}"
+    ],
+    "expect": "OAuth response invalid, 'expires_in' out of range"
+  },
+  {
+    "description": "Negative expires_in in oauth response",
+    "ctx": ["azure_oauth_datakey", "azure_oauth_decrypt", "gcp_oauth_datakey", "gcp_oauth_decrypt"],
+    "http_reply": [
+      "HTTP/1.1 200 OK\r\n",
+      "Content-Type: application/json; charset=utf-8\r\n",
+      "Content-Length: 73\r\n",
+      "\r\n",
+      "{\"token_type\":\"Bearer\",\"expires_in\":-1000000000000,\"access_token\":\"AAAA\"}"
+    ],
+    "expect": "OAuth response invalid, 'expires_in' out of range"
+  },
+  {
     "description": "Invalid client id in Azure oauth request",
     "ctx": ["azure_oauth_datakey", "azure_oauth_decrypt"],
     "http_reply": [

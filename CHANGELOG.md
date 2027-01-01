@@ -7,6 +7,7 @@
 
 ### Fixed
 - Reject GCP KMS responses whose `ciphertext` or `plaintext` field is not valid base64.
+- Return an error instead of aborting when an Azure or GCP OAuth response has an `expires_in` value that is negative or too large.
 
 ### Removed
 - Discontinue builds for Amazon Linux 1 and remove corresponding CI tasks.
