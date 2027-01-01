@@ -98,18 +98,21 @@ bool mc_mapof_kmsid_to_token_add_response(mc_mapof_kmsid_to_token_t *k2t,
         int64_t expires_in_s;
         int64_t expires_in_us;
 
-        /* The OAuth spec strongly implies that the value of expires_in is positive,
-         * so the overflow checks in this function don't consider negative values. */
         if (!bson_iter_init_find(&iter, response, "expires_in") || !BSON_ITER_HOLDS_INT(&iter)) {
             CLIENT_ERR("OAuth response invalid, no 'expires_in' field.");
             return false;
         }
         cache_time_us = bson_get_monotonic_time();
         expires_in_s = bson_iter_as_int64(&iter);
-        BSON_ASSERT(expires_in_s <= INT64_MAX / 1000 / 1000);
+        /* expires_in is read from the server response. Return an error if it is
+         * negative or too large to add to the current time. */
+        if (expires_in_s < 0 || expires_in_s > (INT64_MAX - cache_time_us) / 1000 / 1000) {
+            CLIENT_ERR("OAuth response invalid, 'expires_in' out of range.");
+            return false;
+        }
         expires_in_us = expires_in_s * 1000 * 1000;
-        BSON_ASSERT(expires_in_us <= INT64_MAX - cache_time_us
-                    && expires_in_us + cache_time_us > MONGOCRYPT_OAUTH_CACHE_EVICTION_PERIOD_US);
+        /* If expires_in is within the eviction period, the expiration time is not
+         * in the future and the token is never returned. */
         expiration_time_us = expires_in_us + cache_time_us - MONGOCRYPT_OAUTH_CACHE_EVICTION_PERIOD_US;
 
         if (!bson_iter_init_find(&iter, response, "access_token") || !BSON_ITER_HOLDS_UTF8(&iter)) {

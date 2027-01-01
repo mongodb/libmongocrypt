@@ -56,6 +56,45 @@ static void _test_cache_oauth_expiration(_mongocrypt_tester_t *tester) {
     mongocrypt_status_destroy(status);
 }
 
+// `expires_in` is read from the OAuth server's response. Expect an error if it cannot be converted to an expiration
+// time.
+static void _test_cache_oauth_expires_in_out_of_range(_mongocrypt_tester_t *tester) {
+    mc_mapof_kmsid_to_token_t *cache = mc_mapof_kmsid_to_token_new();
+    mongocrypt_status_t *status = mongocrypt_status_new();
+    const char *const out_of_range[] = {
+        // Does not fit in an int64 when converted to microseconds.
+        "{'expires_in': 9223372036855, 'access_token': 'foo'}",
+        "{'expires_in': 9223372036854775807, 'access_token': 'foo'}",
+        // Fits in an int64 as microseconds, but not when added to the current time.
+        "{'expires_in': 9223372036854, 'access_token': 'foo'}",
+        // Negative.
+        "{'expires_in': -1, 'access_token': 'foo'}",
+        "{'expires_in': -1000000000000, 'access_token': 'foo'}",
+        "{'expires_in': {'$numberLong': '-9223372036854775808'}, 'access_token': 'foo'}",
+    };
+
+    for (size_t i = 0; i < sizeof(out_of_range) / sizeof(out_of_range[0]); i++) {
+        ASSERT_FAILS_STATUS(mc_mapof_kmsid_to_token_add_response(cache, "azure", TMP_BSON_STR(out_of_range[i]), status),
+                            status,
+                            "'expires_in' out of range");
+        ASSERT(NULL == mc_mapof_kmsid_to_token_get_token(cache, "azure"));
+        _mongocrypt_status_reset(status);
+    }
+
+    // A large value that is in range is accepted.
+    ASSERT_OK_STATUS(mc_mapof_kmsid_to_token_add_response(cache,
+                                                          "azure",
+                                                          TMP_BSON("{'expires_in': 9223372036, 'access_token': 'foo'}"),
+                                                          status),
+                     status);
+    char *token = mc_mapof_kmsid_to_token_get_token(cache, "azure");
+    ASSERT_STREQUAL(token, "foo");
+    bson_free(token);
+
+    mc_mapof_kmsid_to_token_destroy(cache);
+    mongocrypt_status_destroy(status);
+}
+
 #define BSON_STR(...) #__VA_ARGS__
 
 static void test_mc_mapof_kmsid_to_token(_mongocrypt_tester_t *tester) {
@@ -134,5 +173,6 @@ static void test_mc_mapof_kmsid_to_token(_mongocrypt_tester_t *tester) {
 
 void _mongocrypt_tester_install_cache_oauth(_mongocrypt_tester_t *tester) {
     INSTALL_TEST(_test_cache_oauth_expiration);
+    INSTALL_TEST(_test_cache_oauth_expires_in_out_of_range);
     INSTALL_TEST(test_mc_mapof_kmsid_to_token);
 }
