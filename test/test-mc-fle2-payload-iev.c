@@ -381,6 +381,29 @@ static void test_FLE2IndexedEqualityEncryptedValue_decrypt(_mongocrypt_tester_t 
         mongocrypt_status_destroy(status);
     }
 
+    /* Test a decrypted Inner length that is too short to include K_KeyId. */
+    {
+        mongocrypt_status_t *status = mongocrypt_status_new();
+        _mongocrypt_buffer_t short_length_input;
+
+        _mongocrypt_buffer_init(&short_length_input);
+        _mongocrypt_buffer_copy_to(&input, &short_length_input);
+        /* Inner is encrypted without a MAC, so flipping ciphertext bits flips the
+         * same plaintext bits. Inner starts with a little-endian uint64 length
+         * of 77 (0x4D). Its first byte is at offset 34, after fle_blob_subtype
+         * (1), S_KeyId (16), original_bson_type (1), and the IV (16). Change the
+         * decrypted length to 15. */
+        short_length_input.data[34] ^= 0x4D ^ 0x0F;
+        iev = mc_FLE2IndexedEncryptedValue_new();
+        ASSERT_OK_STATUS(mc_FLE2IndexedEncryptedValue_parse(iev, &short_length_input, status), status);
+        ASSERT_FAILS_STATUS(mc_FLE2IndexedEncryptedValue_add_S_Key(crypt->crypto, iev, &correct_S_Key, status),
+                            status,
+                            "expected length >= 16 got: 15");
+        mc_FLE2IndexedEncryptedValue_destroy(iev);
+        _mongocrypt_buffer_cleanup(&short_length_input);
+        mongocrypt_status_destroy(status);
+    }
+
     _mongocrypt_buffer_cleanup(&expect_client_value);
     _mongocrypt_buffer_cleanup(&correct_K_Key);
     _mongocrypt_buffer_cleanup(&expect_K_KeyId);

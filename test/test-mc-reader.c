@@ -159,10 +159,56 @@ static void _test_mc_reader_bytes(_mongocrypt_tester_t *tester) {
     mongocrypt_status_destroy(status);
 }
 
+static void _test_mc_reader_large_length(_mongocrypt_tester_t *tester) {
+    _mongocrypt_buffer_t input_buf;
+    _mongocrypt_buffer_copy_from_hex(&input_buf, "12345678901234567890123456789012");
+
+    mongocrypt_status_t *status;
+    status = mongocrypt_status_new();
+
+    mc_reader_t reader;
+    mc_reader_init_from_buffer(&reader, &input_buf, __func__);
+
+    const uint8_t *ptr;
+    ASSERT_OK_STATUS(mc_reader_read_bytes(&reader, &ptr, 4, status), status);
+
+    // One more byte than remains.
+    ASSERT_FAILS_STATUS(mc_reader_read_bytes(&reader, &ptr, 13, status), status, "expected byte length >= 17 got: 16");
+    ASSERT_CMPUINT64(mc_reader_get_consumed_length(&reader), ==, 4);
+
+    // The largest length that does not wrap when added to the position.
+    _mongocrypt_status_reset(status);
+    ASSERT_FAILS_STATUS(mc_reader_read_bytes(&reader, &ptr, UINT64_MAX - 4u, status),
+                        status,
+                        "expected byte length >= 18446744073709551615 got: 16");
+    ASSERT_CMPUINT64(mc_reader_get_consumed_length(&reader), ==, 4);
+
+    // A length that wraps when added to the position is rejected and does not move the position.
+    _mongocrypt_status_reset(status);
+    ASSERT_FAILS_STATUS(mc_reader_read_bytes(&reader, &ptr, UINT64_MAX - 3u, status),
+                        status,
+                        "expected byte length >= 18446744073709551615 got: 16");
+    ASSERT_CMPUINT64(mc_reader_get_consumed_length(&reader), ==, 4);
+
+    _mongocrypt_status_reset(status);
+    _mongocrypt_buffer_t value_buf;
+    _mongocrypt_buffer_init(&value_buf);
+    ASSERT_FAILS_STATUS(mc_reader_read_buffer(&reader, &value_buf, UINT64_MAX, status),
+                        status,
+                        "expected byte length >= 18446744073709551615 got: 16");
+    ASSERT_CMPUINT64(mc_reader_get_consumed_length(&reader), ==, 4);
+    ASSERT_CMPUINT64(mc_reader_get_remaining_length(&reader), ==, 12);
+
+    _mongocrypt_buffer_cleanup(&value_buf);
+    _mongocrypt_buffer_cleanup(&input_buf);
+    mongocrypt_status_destroy(status);
+}
+
 void _mongocrypt_tester_install_mc_reader(_mongocrypt_tester_t *tester) {
     INSTALL_TEST(_test_mc_reader);
     INSTALL_TEST(_test_mc_reader_uuid);
     INSTALL_TEST(_test_mc_reader_prfblock);
     INSTALL_TEST(_test_mc_reader_ints);
     INSTALL_TEST(_test_mc_reader_bytes);
+    INSTALL_TEST(_test_mc_reader_large_length);
 }

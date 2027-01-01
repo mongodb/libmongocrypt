@@ -381,6 +381,14 @@ static bool mc_FLE2IndexedEncryptedValue_decrypt(_mongocrypt_crypto_t *crypto,
     CHECK_AND_RETURN(mc_reader_read_uuid_buffer(&reader, &iev->K_KeyId, status));
 
     /* Read ClientEncryptedValue. */
+    /* length is read from decrypted data. Check that it includes the 16 byte
+     * K_KeyId before subtracting. */
+    if (length < 16) {
+        CLIENT_ERR("mc_FLE2IndexedEncryptedValue_decrypt expected "
+                   "length >= 16 got: %" PRIu64,
+                   length);
+        return false;
+    }
     uint64_t expected_length = mc_reader_get_consumed_length(&reader) + length - 16;
     if (length > iev->Inner.len || expected_length > iev->Inner.len) {
         CLIENT_ERR("mc_FLE2IndexedEncryptedValue_decrypt expected "

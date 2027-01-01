@@ -24,12 +24,15 @@
     } else                                                                                                             \
         ((void)0)
 
+// `reader->pos` never exceeds `reader->len`. Compare `read_size` against the remaining length rather than comparing
+// `reader->pos + read_size` against `reader->len`: the sum wraps for a large `read_size`. The sum reported in the error
+// is capped at UINT64_MAX for the same reason.
 #define CHECK_REMAINING_BUFFER_AND_RET(read_size)                                                                      \
-    if ((reader->pos + (read_size)) > reader->len) {                                                                   \
+    if ((read_size) > reader->len - reader->pos) {                                                                     \
         CLIENT_ERR("%s expected byte "                                                                                 \
                    "length >= %" PRIu64 " got: %" PRIu64,                                                              \
                    reader->parser_name,                                                                                \
-                   reader->pos + (read_size),                                                                          \
+                   (read_size) > UINT64_MAX - reader->pos ? UINT64_MAX : reader->pos + (read_size),                    \
                    reader->len);                                                                                       \
         return false;                                                                                                  \
     } else                                                                                                             \
