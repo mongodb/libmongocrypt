@@ -7,6 +7,7 @@
 
 ### Fixed
 - Reject GCP KMS responses whose `ciphertext` or `plaintext` field is not valid base64.
+- Reject KMIP responses whose item length cannot be padded without overflowing size calculations.
 
 ### Removed
 - Discontinue builds for Amazon Linux 1 and remove corresponding CI tasks.

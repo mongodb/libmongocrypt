@@ -1822,6 +1822,7 @@ extern void kms_kmip_request_get_test (void);
 extern void kms_kmip_request_activate_test (void);
 extern void kms_kmip_response_parser_test (void);
 extern void kms_kmip_response_get_unique_identifier_test (void);
+extern void kms_kmip_response_oversized_item_length_test (void);
 extern void kms_kmip_response_get_secretdata_test (void);
 extern void kms_kmip_response_get_secretdata_notfound_test (void);
 extern void kms_kmip_response_parser_reuse_test (void);
@@ -1912,6 +1913,7 @@ main (int argc, char *argv[])
    RUN_TEST (kms_request_kmip_prohibited_test);
    RUN_TEST (kms_kmip_response_parser_test);
    RUN_TEST (kms_kmip_response_get_unique_identifier_test);
+   RUN_TEST (kms_kmip_response_oversized_item_length_test);
    RUN_TEST (kms_kmip_response_get_secretdata_test);
    RUN_TEST (kms_kmip_response_get_secretdata_notfound_test);
    RUN_TEST (kms_kmip_response_parser_reuse_test);
