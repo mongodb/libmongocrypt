@@ -20,6 +20,10 @@
 #include "kms_message/kms_kmip_response.h"
 #include "kms_message_private.h"
 
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
 
 /*
 <ResponseMessage tag="0x42007b" type="Structure">
@@ -71,6 +75,68 @@ kms_kmip_response_get_unique_identifier_test (void)
    ASSERT_RESPONSE_OK (&res);
    ASSERT_CMPSTR (SUCCESS_REGISTER_RESPONSE_UNIQUE_IDENTIFIER, actual_uid);
    free (actual_uid);
+}
+
+static void
+patch_ttlv_length (uint8_t *msg, size_t msg_len, uint8_t tag_low, uint8_t type, uint32_t length)
+{
+   size_t i;
+
+   for (i = 0; i + 8 <= msg_len; i++) {
+      if (msg[i] == 0x42 && msg[i + 1] == 0x00 && msg[i + 2] == tag_low && msg[i + 3] == type) {
+         msg[i + 4] = (uint8_t) (length >> 24);
+         msg[i + 5] = (uint8_t) (length >> 16);
+         msg[i + 6] = (uint8_t) (length >> 8);
+         msg[i + 7] = (uint8_t) length;
+      }
+   }
+}
+
+void kms_kmip_response_oversized_item_length_test (void); // -Wmissing-prototypes: for testing only.
+void
+kms_kmip_response_oversized_item_length_test (void)
+{
+   kms_response_t res = {0};
+   uint8_t *msg;
+   char *actual_uid;
+
+   /* Copy the successful Register response and claim a UniqueIdentifier length
+    * of 0xFFFFFFFF. The reader pads values to 8 bytes, so this length must be
+    * rejected instead of wrapping the padded size.
+    */
+   msg = malloc (sizeof (SUCCESS_REGISTER_RESPONSE));
+   ASSERT (msg);
+   memcpy (msg, SUCCESS_REGISTER_RESPONSE, sizeof (SUCCESS_REGISTER_RESPONSE));
+   patch_ttlv_length (msg, sizeof (SUCCESS_REGISTER_RESPONSE), 0x94, 0x07, 0xffffffffu);
+
+   res.provider = KMS_REQUEST_PROVIDER_KMIP;
+   res.kmip.data = msg;
+   res.kmip.len = sizeof (SUCCESS_REGISTER_RESPONSE);
+
+   actual_uid = kms_kmip_response_get_unique_identifier (&res);
+   ASSERT (NULL == actual_uid);
+   ASSERT (kms_response_get_error (&res) != NULL);
+   free (msg);
+
+   /* A nested structure length of 0xFFFFFFFF must also be rejected. On 32-bit
+    * platforms that length used to wrap after padding, after which a following
+    * field could be read past the end of the response buffer.
+    */
+   memset (&res, 0, sizeof (res));
+   msg = malloc (sizeof (SUCCESS_REGISTER_RESPONSE));
+   ASSERT (msg);
+   memcpy (msg, SUCCESS_REGISTER_RESPONSE, sizeof (SUCCESS_REGISTER_RESPONSE));
+   patch_ttlv_length (msg, sizeof (SUCCESS_REGISTER_RESPONSE), 0x7c, 0x01, 0xffffffffu);
+   patch_ttlv_length (msg, sizeof (SUCCESS_REGISTER_RESPONSE), 0x94, 0x07, 64);
+
+   res.provider = KMS_REQUEST_PROVIDER_KMIP;
+   res.kmip.data = msg;
+   res.kmip.len = sizeof (SUCCESS_REGISTER_RESPONSE);
+
+   actual_uid = kms_kmip_response_get_unique_identifier (&res);
+   ASSERT (NULL == actual_uid);
+   ASSERT (kms_response_get_error (&res) != NULL);
+   free (msg);
 }
 
 

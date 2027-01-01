@@ -99,15 +99,22 @@ kmip_writer_write_tag_enum (kmip_writer_t *writer, kmip_tag_type_t tag)
    kmip_writer_write_u16 (writer, (uint16_t) tag);
 }
 
-static size_t
-compute_padded_length (size_t len)
+/* KMIP pads values to 8-byte boundaries. Return false if that padding would
+ * overflow size_t. On 32-bit platforms a length near UINT32_MAX can wrap the
+ * padded size to a small value and bypass later bounds checks. */
+static bool
+compute_padded_length (size_t len, size_t *padded)
 {
-   if (len % 8 == 0) {
-      return len;
-   }
+   size_t padding = 0;
 
-   size_t padding = 8 - (len % 8);
-   return len + padding;
+   if (len % 8 != 0) {
+      padding = 8 - (len % 8);
+   }
+   if (len > SIZE_MAX - padding) {
+      return false;
+   }
+   *padded = len + padding;
+   return true;
 }
 
 void
@@ -122,7 +129,8 @@ kmip_writer_write_string (kmip_writer_t *writer, kmip_tag_type_t tag, const char
       kmip_writer_write_u8 (writer, (uint8_t) str[i]);
    }
 
-   size_t padded_length = compute_padded_length (len);
+   size_t padded_length;
+   KMS_ASSERT (compute_padded_length (len, &padded_length));
    for (i = 0; i < padded_length - len; i++) {
       kmip_writer_write_u8 (writer, 0);
    }
@@ -141,7 +149,8 @@ kmip_writer_write_bytes (kmip_writer_t *writer, kmip_tag_type_t tag, const char 
       kmip_writer_write_u8 (writer, (uint8_t) str[i]);
    }
 
-   size_t padded_length = compute_padded_length (len);
+   size_t padded_length;
+   KMS_ASSERT (compute_padded_length (len, &padded_length));
    for (i = 0; i < padded_length - len; i++) {
       kmip_writer_write_u8 (writer, 0);
    }
@@ -261,8 +270,10 @@ kmip_reader_in_place (kmip_reader_t *reader,
                       kmip_reader_t *out_reader)
 {
    /* Everything should be padding to 8 byte boundaries. */
-   len = compute_padded_length (len);
-   if ((pos + len) > reader->len) {
+   if (!compute_padded_length (len, &len)) {
+      return false;
+   }
+   if (pos > reader->len || len > reader->len - pos) {
       return false;
    }
 
@@ -278,10 +289,10 @@ kmip_reader_has_data (kmip_reader_t *reader)
    return reader->pos < reader->len;
 }
 
-#define CHECK_REMAINING_BUFFER_AND_RET(read_size)   \
-   if ((reader->pos + (read_size)) > reader->len) { \
-      return false;                                 \
-   } else                                           \
+#define CHECK_REMAINING_BUFFER_AND_RET(read_size)                          \
+   if (reader->pos > reader->len || (read_size) > reader->len - reader->pos) { \
+      return false;                                                        \
+   } else                                                                  \
       ((void)0)
 
 bool
@@ -337,7 +348,10 @@ kmip_reader_read_u64 (kmip_reader_t *reader, uint64_t *value)
 bool
 kmip_reader_read_bytes (kmip_reader_t *reader, uint8_t **ptr, size_t length)
 {
-   size_t advance_length = compute_padded_length (length);
+   size_t advance_length;
+   if (!compute_padded_length (length, &advance_length)) {
+      return false;
+   }
    CHECK_REMAINING_BUFFER_AND_RET (advance_length);
 
    *ptr = reader->ptr + reader->pos;
@@ -449,14 +463,20 @@ kmip_reader_find (kmip_reader_t *reader,
 
 
       if (read_tag == search_tag && read_type == type) {
+         size_t padded_length;
          *pos = reader->pos;
          *length = read_length;
-         CHECK_REMAINING_BUFFER_AND_RET (compute_padded_length(read_length));
+         if (!compute_padded_length (read_length, &padded_length)) {
+            return false;
+         }
+         CHECK_REMAINING_BUFFER_AND_RET (padded_length);
          return true;
       }
 
-      size_t advance_length = read_length;
-      advance_length = compute_padded_length (advance_length);
+      size_t advance_length;
+      if (!compute_padded_length (read_length, &advance_length)) {
+         return false;
+      }
 
       CHECK_REMAINING_BUFFER_AND_RET (advance_length);
 
@@ -479,7 +499,11 @@ kmip_reader_find_and_recurse (kmip_reader_t *reader, kmip_tag_type_t tag)
 
    reader->pos = 0;
 
-   if (pos + compute_padded_length (length) > reader->len) {
+   size_t padded_length;
+   if (!compute_padded_length (length, &padded_length)) {
+      return false;
+   }
+   if (pos > reader->len || padded_length > reader->len - pos) {
       return false;
    }
    reader->ptr = reader->ptr + pos;
